@@ -1,0 +1,41 @@
+// Repositorio en memoria para probar el recorrido sin base de datos. Imita lo que garantiza PostgreSQL en sql/06:
+// la promesa original no se puede reescribir y la bitácora solo admite altas.
+const TABLAS=['promesas_entrega','preparaciones','solicitudes_cambio_entrega','guias_remision','recepciones','facturas','cuentas_por_cobrar','cobros','conciliaciones','bitacora_eventos'];
+const clonar=x=>JSON.parse(JSON.stringify(x));
+
+export function repoMemoria({pedido,reservado=[],produccion=[]}){
+  const t=Object.fromEntries(TABLAS.map(n=>[n,[]]));
+  let n=0;
+  const inventario={salidas:[],deuda:0};
+  return {
+    pedidoActual:pedido,tablas:t,inventario,
+    // Igual que en PostgreSQL: lo despachado consume primero la reserva de stock y luego la producción asignada.
+    async descontarStock(id,lineas){
+      for(const l of lineas){
+        let resto=l.cajas;
+        for(const lista of [reservado,produccion])for(const r of lista.filter(x=>x.id_producto===l.id_producto)){
+          const u=Math.min(resto,r.cajas);r.cajas-=u;resto-=u;
+        }
+        inventario.salidas.push({...l});
+      }
+      for(const lista of [reservado,produccion])for(let i=lista.length-1;i>=0;i--)if(lista[i].cajas<=0)lista.splice(i,1);
+    },
+    async ajustarDeuda(idCliente,monto){inventario.deuda=Math.round((inventario.deuda+monto)*100)/100;},
+    async pedido(id){return id===pedido.id_pedido?clonar(pedido):null;},
+    async datos(){
+      return {preparaciones:clonar(t.preparaciones),promesas:clonar(t.promesas_entrega),solicitudes:clonar(t.solicitudes_cambio_entrega),
+        guias:clonar(t.guias_remision),recepciones:clonar(t.recepciones),facturas:clonar(t.facturas),cxc:clonar(t.cuentas_por_cobrar),
+        cobros:clonar(t.cobros),conciliaciones:clonar(t.conciliaciones),bitacora:clonar(t.bitacora_eventos)};
+    },
+    async insertar(tabla,fila){const f=clonar({id:`${tabla}-${++n}`,...fila});t[tabla].push(f);return clonar(f);},
+    async actualizar(tabla,id,cambios){
+      if(tabla==='bitacora_eventos')throw new Error('La bitácora es de solo lectura');
+      const f=t[tabla].find(x=>x.id===id);
+      if(tabla==='promesas_entrega'&&f.tipo==='ORIGINAL'&&('lineas' in cambios||'tipo' in cambios))throw new Error('La promesa original está congelada');
+      Object.assign(f,clonar(cambios));return clonar(f);
+    },
+    async setEstadoPedido(id,estado){pedido.estado=estado;},
+    async reservadoStock(){return clonar(reservado);},
+    async produccionAsignada(){return clonar(produccion);}
+  };
+}

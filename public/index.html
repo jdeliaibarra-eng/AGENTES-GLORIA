@@ -4,15 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#ffffff" />
-  <title>Agente Comercial Gloria · Demo PC3</title>
+  <title>Agente Comercial Gloria · Demo PC4</title>
   <link rel="icon" type="image/svg+xml" href="/assets/logo-bot.svg" />
   <link rel="stylesheet" href="/styles.css" />
-  <script type="module" src="/app.js?v=deepseek-pr12"></script>
+  <link rel="stylesheet" href="/recorrido.css?v=pc4" />
+  <script type="module" src="/app.js?v=pc4"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><div class="brand-mark">GLORIA<span class="rose">✿</span></div><span class="brand-divider"></span><img class="bot-mark" src="/assets/logo-bot.svg" alt=""/><div><strong>Agente Comercial Gloria</strong><small>Asesor comercial con IA · PC3</small></div></div>
-    <nav class="top-tabs" aria-label="Áreas"><button type="button" class="top-tab selected" data-top="chat">◉ Asesor Comercial</button><button type="button" class="top-tab" data-top="finanzas">▤ Finanzas</button><button type="button" class="top-tab" data-top="jefatura">♙ Jefatura Comercial</button></nav>
+    <div class="brand"><div class="brand-mark">GLORIA<span class="rose">✿</span></div><span class="brand-divider"></span><img class="bot-mark" src="/assets/logo-bot.svg" alt=""/><div><strong>Agente Comercial Gloria</strong><small>Asesor comercial con IA · PC4</small></div></div>
+    <nav class="top-tabs" aria-label="Áreas"><button type="button" class="top-tab selected" data-top="chat">◉ Asesor Comercial</button><button type="button" class="top-tab" data-top="agentes">♟ Agentes</button><button type="button" class="top-tab" data-top="finanzas">▤ Finanzas</button><button type="button" class="top-tab" data-top="jefatura">♙ Jefatura Comercial</button><button type="button" class="top-tab" data-top="evidencia">▨ Evidencia</button></nav>
     <div class="top-meta"><span id="dateBadge">—</span><span class="user-badge">Demo UNI</span></div>
   </header>
   <div class="layout">
@@ -24,9 +25,11 @@
       <button class="side-link" data-view="pedidos">▧ <span>Pedidos</span></button>
       <button class="side-link" data-view="stock">◫ <span>Stock y lotes</span></button>
       <button class="side-link" data-view="produccion">▥ <span>Plan de producción</span></button>
+      <div class="side-group"><button class="side-link" data-toggle-agentes>♟ <span>Agentes</span><span class="side-chev">▾</span></button><div class="side-sub" id="subAgentes"><button class="side-sub-link" data-view="chat">Agente Comercial</button><button class="side-sub-link" data-view="ag_almacen">Agente de Almacén</button><button class="side-sub-link" data-view="ag_transporte">Agente de Transporte</button><button class="side-sub-link" data-view="ag_mantenimiento">Agente de Mantenimiento</button><button class="side-sub-link" data-view="ag_finanzas">Agente de Finanzas</button></div></div>
       <div class="sidebar-rule"></div>
       <button class="side-link" data-view="finanzas">▤ <span>Finanzas</span></button>
       <button class="side-link" data-view="jefatura">♙ <span>Jefatura Comercial</span></button>
+      <button class="side-link" data-view="evidencia">▨ <span>Evidencia</span></button>
       <div class="sidebar-spacer"></div>
       <div class="side-footer"><span class="milk-emoji">🥛</span><strong>GLORIA</strong><small>Demo académica · datos ficticios</small></div>
     </aside>
