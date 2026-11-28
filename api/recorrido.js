@@ -2,7 +2,7 @@ import {enSimulacion,consulta} from '../lib/db.js';
 import {respuesta,errorJson,metodo,falla} from '../lib/http.js';
 import {conRepo} from '../lib/recorrido-db.js';
 import {iniciarCasoPC4} from '../lib/caso-pc4.js';
-import {prepararPedido,proponerCambioEntrega,responderClienteCambio,decidirCambioEntrega,despachar,confirmarRecepcion,facturar,registrarCobro,conciliarPedido,seguimiento} from '../lib/recorrido.js';
+import {prepararPedido,proponerCambioEntrega,responderClienteCambio,decidirCambioEntrega,despachar,confirmarRecepcion,facturar,registrarCobro,conciliarPedido,liberarProduccion,seguimiento} from '../lib/recorrido.js';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const id=(v,nombre)=>{if(typeof v!=='string'||!UUID.test(v))falla(`${nombre} inválido.`);return v;};
@@ -10,7 +10,8 @@ const opcional=(v,nombre)=>v==null||v===''?undefined:id(v,nombre);
 // Solo se aceptan datos de negocio. El actor y el reloj los fija el servidor, no el navegador.
 const comunes=x=>({id_pedido:id(x.id_pedido,'Pedido')});
 const acciones={
-  preparar:x=>({...comunes(x),lineas:x.lineas,incluir_produccion:!!x.incluir_produccion,auto_proponer:true}),
+  preparar:x=>({...comunes(x),lineas:x.lineas,auto_proponer:true}),
+  liberar_calidad:x=>({...comunes(x),fecha:x.fecha}),
   proponer_cambio_entrega:x=>({...comunes(x),lineas:x.lineas,motivo:x.motivo}),
   responder_cambio_entrega:x=>({...comunes(x),id_solicitud:id(x.id_solicitud,'Solicitud'),aceptar:!!x.aceptar}),
   decidir_cambio_entrega:x=>({...comunes(x),id_solicitud:id(x.id_solicitud,'Solicitud'),decision:x.decision,comentario:x.comentario}),
@@ -21,7 +22,7 @@ const acciones={
   conciliar:x=>comunes(x)
 };
 const funciones={
-  preparar:prepararPedido,proponer_cambio_entrega:proponerCambioEntrega,responder_cambio_entrega:responderClienteCambio,
+  preparar:prepararPedido,proponer_cambio_entrega:proponerCambioEntrega,responder_cambio_entrega:responderClienteCambio,liberar_calidad:liberarProduccion,
   decidir_cambio_entrega:decidirCambioEntrega,despachar,confirmar_recepcion:confirmarRecepcion,facturar,registrar_cobro:registrarCobro,conciliar:conciliarPedido
 };
 

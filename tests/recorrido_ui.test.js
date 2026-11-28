@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepararPedido,proponerCambioEntrega,decidirCambioEntrega,responderClienteCambio,despachar,confirmarRecepcion,facturar,conciliarPedido,seguimiento} from '../lib/recorrido.js';
+import {prepararPedido,proponerCambioEntrega,decidirCambioEntrega,responderClienteCambio,despachar,confirmarRecepcion,facturar,conciliarPedido,liberarProduccion,seguimiento} from '../lib/recorrido.js';
 import {panelSeguimiento,mensajeCambioEntrega,vistaAlmacen,vistaTransporte,vistaFinanzas,vistaEvidencia,cambioEntregaJefatura,vistaMantenimiento,sinPedido,nombresProducto} from '../public/recorrido-ui.js';
 import {repoMemoria} from './repo_memoria.mjs';
 
@@ -38,7 +38,7 @@ test('Las vistas muestran el cierre: facturas, conciliación y OTIF doble',async
   await decidirCambioEntrega(repo,{...h0,id_solicitud:sol.id,decision:'APROBAR'});
   await responderClienteCambio(repo,{...h0,id_solicitud:sol.id,aceptar:true});
   const g1=await despachar(repo,h0);await confirmarRecepcion(repo,{...h0,id_guia:g1.id});await facturar(repo,h0);await conciliarPedido(repo,h0);
-  await prepararPedido(repo,{...h0,incluir_produccion:true});
+  await liberarProduccion(repo,h0);await prepararPedido(repo,h0);
   const g2=await despachar(repo,h0);await confirmarRecepcion(repo,{...h0,id_guia:g2.id});await facturar(repo,h0);await conciliarPedido(repo,h0);
   const rec=await seguimiento(repo,'p');
   const ev=vistaEvidencia(rec,h,n);

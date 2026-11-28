@@ -1,9 +1,11 @@
 // Repositorio en memoria para probar el recorrido sin base de datos. Imita lo que garantiza PostgreSQL en sql/06:
 // la promesa original no se puede reescribir y la bitácora solo admite altas.
-const TABLAS=['promesas_entrega','preparaciones','solicitudes_cambio_entrega','guias_remision','recepciones','facturas','cuentas_por_cobrar','cobros','conciliaciones','bitacora_eventos'];
+const TABLAS=['promesas_entrega','preparaciones','solicitudes_cambio_entrega','guias_remision','recepciones','facturas','cuentas_por_cobrar','cobros','conciliaciones','bitacora_eventos','liberaciones_calidad'];
 const clonar=x=>JSON.parse(JSON.stringify(x));
 
-export function repoMemoria({pedido,reservado=[],produccion=[]}){
+export function repoMemoria({pedido,reservado=[],produccion:asignada=[]}){
+  // La producción nace CONDICIONAL (pendiente de Calidad); solo la LIBERADA puede prepararse y despacharse.
+  const produccion=asignada.map(p=>({id_asignacion:'ASIG-'+p.id_producto,id_plan:'PLAN-'+p.id_producto,estado:'CONDICIONAL',...p}));
   const t=Object.fromEntries(TABLAS.map(n=>[n,[]]));
   let n=0;
   const inventario={salidas:[],deuda:0};
@@ -25,7 +27,7 @@ export function repoMemoria({pedido,reservado=[],produccion=[]}){
     async datos(){
       return {preparaciones:clonar(t.preparaciones),promesas:clonar(t.promesas_entrega),solicitudes:clonar(t.solicitudes_cambio_entrega),
         guias:clonar(t.guias_remision),recepciones:clonar(t.recepciones),facturas:clonar(t.facturas),cxc:clonar(t.cuentas_por_cobrar),
-        cobros:clonar(t.cobros),conciliaciones:clonar(t.conciliaciones),bitacora:clonar(t.bitacora_eventos)};
+        cobros:clonar(t.cobros),conciliaciones:clonar(t.conciliaciones),bitacora:clonar(t.bitacora_eventos),liberaciones:clonar(t.liberaciones_calidad)};
     },
     async insertar(tabla,fila){const f=clonar({id:`${tabla}-${++n}`,...fila});t[tabla].push(f);return clonar(f);},
     async actualizar(tabla,id,cambios){
@@ -36,6 +38,7 @@ export function repoMemoria({pedido,reservado=[],produccion=[]}){
     },
     async setEstadoPedido(id,estado){pedido.estado=estado;},
     async reservadoStock(){return clonar(reservado);},
-    async produccionAsignada(){return clonar(produccion);}
+    async produccionAsignada(){return clonar(produccion);},
+    async liberarProduccion(id,ids){for(const p of produccion)if(ids.includes(p.id_asignacion))p.estado='LIBERADA';}
   };
 }

@@ -34,26 +34,27 @@ BEGIN
     RAISE EXCEPTION 'La sesión de demostración no está inicializada';
   END IF;
   -- Si las tablas ya existen, jamás se reinician pedidos, guías, facturas ni bitácora de esta sesión.
-  IF to_regclass(format('%I.bitacora_eventos',v_sc)) IS NOT NULL THEN
+  IF to_regclass(format('%I.liberaciones_calidad',v_sc)) IS NOT NULL THEN
     RETURN;
   END IF;
 
   -- Promesas de entrega: v1 = ORIGINAL (congelada); las renegociadas son versiones nuevas. "lineas" = [{id_producto,cajas,fecha}].
-  EXECUTE format($q$CREATE TABLE %I.promesas_entrega (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.promesas_entrega (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL,
     version integer NOT NULL, tipo text NOT NULL CHECK (tipo IN ('ORIGINAL','RENEGOCIADA')),
     lineas jsonb NOT NULL, vigente boolean NOT NULL DEFAULT true, motivo text,
     creado_en timestamptz NOT NULL DEFAULT now(), UNIQUE (id_pedido,version))$q$,v_sc);
+  EXECUTE format($q$DROP TRIGGER IF EXISTS pc4_promesa_original ON %I.promesas_entrega$q$,v_sc);
   EXECUTE format($q$CREATE TRIGGER pc4_promesa_original BEFORE UPDATE OR DELETE ON %I.promesas_entrega
     FOR EACH ROW EXECUTE FUNCTION public.pc4_proteger_promesa_original()$q$,v_sc);
 
   -- Almacén: cantidad preparada por producto (total acumulado; manda el último registro).
-  EXECUTE format($q$CREATE TABLE %I.preparaciones (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.preparaciones (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL,
     lineas jsonb NOT NULL, registrada_por text NOT NULL, creado_en timestamptz NOT NULL DEFAULT now())$q$,v_sc);
 
   -- Cambio de entrega: lo propone el agente, lo acepta el cliente y lo aprueba una persona (Jefatura Comercial).
-  EXECUTE format($q$CREATE TABLE %I.solicitudes_cambio_entrega (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.solicitudes_cambio_entrega (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL,
     propuesta jsonb NOT NULL, motivo text NOT NULL,
     estado text NOT NULL DEFAULT 'PENDIENTE_JEFATURA'
@@ -61,47 +62,53 @@ BEGIN
     aceptada_cliente boolean NOT NULL DEFAULT false, comentario text, responsable text,
     creado_en timestamptz NOT NULL DEFAULT now(), decidido_en timestamptz)$q$,v_sc);
 
-  EXECUTE format($q$CREATE TABLE %I.guias_remision (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.guias_remision (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL,
     numero text NOT NULL, fecha date NOT NULL, lineas jsonb NOT NULL,
     estado text NOT NULL DEFAULT 'DESPACHADA', creado_en timestamptz NOT NULL DEFAULT now(), UNIQUE (id_pedido,numero))$q$,v_sc);
 
-  EXECUTE format($q$CREATE TABLE %I.recepciones (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.recepciones (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_guia uuid NOT NULL,
     fecha date NOT NULL, lineas jsonb NOT NULL, creado_en timestamptz NOT NULL DEFAULT now())$q$,v_sc);
 
-  EXECUTE format($q$CREATE TABLE %I.facturas (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.facturas (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL,
     numero text NOT NULL, fecha date NOT NULL, lineas jsonb NOT NULL,
     subtotal numeric(12,2) NOT NULL, igv numeric(12,2) NOT NULL, total numeric(12,2) NOT NULL,
     estado text NOT NULL DEFAULT 'EMITIDA', creado_en timestamptz NOT NULL DEFAULT now(), UNIQUE (id_pedido,numero))$q$,v_sc);
 
-  EXECUTE format($q$CREATE TABLE %I.cuentas_por_cobrar (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.cuentas_por_cobrar (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_factura uuid NOT NULL,
     monto numeric(12,2) NOT NULL, vencimiento date NOT NULL, saldo numeric(12,2) NOT NULL CHECK (saldo>=0),
     estado text NOT NULL DEFAULT 'PENDIENTE', creado_en timestamptz NOT NULL DEFAULT now())$q$,v_sc);
 
-  EXECUTE format($q$CREATE TABLE %I.cobros (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.cobros (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_cxc uuid NOT NULL,
     monto numeric(12,2) NOT NULL CHECK (monto>0), fecha date NOT NULL, medio text NOT NULL DEFAULT 'SIMULADO',
     creado_en timestamptz NOT NULL DEFAULT now())$q$,v_sc);
 
-  EXECUTE format($q$CREATE TABLE %I.conciliaciones (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.conciliaciones (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL,
     estado text NOT NULL, detalle jsonb NOT NULL, creado_en timestamptz NOT NULL DEFAULT now())$q$,v_sc);
 
   -- Bitácora: quién (agente, rol y persona), cuándo y qué. Solo altas.
-  EXECUTE format($q$CREATE TABLE %I.bitacora_eventos (
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.bitacora_eventos (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL,
     agente text NOT NULL, rol text NOT NULL, actor text NOT NULL, accion text NOT NULL,
     detalle jsonb NOT NULL DEFAULT '{}'::jsonb, fecha_sim date,
     creado_en timestamptz NOT NULL DEFAULT clock_timestamp())$q$,v_sc);
+  EXECUTE format($q$DROP TRIGGER IF EXISTS pc4_bitacora_inmutable ON %I.bitacora_eventos$q$,v_sc);
   EXECUTE format($q$CREATE TRIGGER pc4_bitacora_inmutable BEFORE UPDATE OR DELETE ON %I.bitacora_eventos
     FOR EACH ROW EXECUTE FUNCTION public.pc4_bitacora_solo_altas()$q$,v_sc);
 
-  EXECUTE format('CREATE INDEX ON %I.bitacora_eventos (id_pedido,creado_en)',v_sc);
-  EXECUTE format('CREATE INDEX ON %I.guias_remision (id_pedido)',v_sc);
-  EXECUTE format('CREATE INDEX ON %I.facturas (id_pedido)',v_sc);
+  -- Calidad (QM): la producción asignada a un pedido solo puede prepararse y despacharse después de su liberación explícita.
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.liberaciones_calidad (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_plan text NOT NULL, id_producto text NOT NULL,
+    cajas integer NOT NULL CHECK (cajas>0), fecha date NOT NULL, responsable text NOT NULL,
+    creado_en timestamptz NOT NULL DEFAULT now())$q$,v_sc);
+  EXECUTE format('CREATE INDEX IF NOT EXISTS ix_bitacora_pedido ON %I.bitacora_eventos (id_pedido,creado_en)',v_sc);
+  EXECUTE format('CREATE INDEX IF NOT EXISTS ix_guias_pedido ON %I.guias_remision (id_pedido)',v_sc);
+  EXECUTE format('CREATE INDEX IF NOT EXISTS ix_facturas_pedido ON %I.facturas (id_pedido)',v_sc);
 END;
 $$;
 REVOKE ALL ON FUNCTION public.demo_pc4_configurar(uuid) FROM PUBLIC,anon,authenticated;

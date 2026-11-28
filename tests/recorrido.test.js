@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepararPedido,proponerCambioEntrega,responderClienteCambio,decidirCambioEntrega,despachar,confirmarRecepcion,facturar,registrarCobro,conciliarPedido,seguimiento} from '../lib/recorrido.js';
+import {prepararPedido,proponerCambioEntrega,responderClienteCambio,decidirCambioEntrega,despachar,confirmarRecepcion,facturar,registrarCobro,conciliarPedido,liberarProduccion,seguimiento} from '../lib/recorrido.js';
 import {repoMemoria} from './repo_memoria.mjs';
 
 const VIE='2026-12-11',LUN='2026-12-14',MAR='2026-12-15';
@@ -96,6 +96,7 @@ test('Excepción: 360 pedidas, 340 preparables. El agente propone, una persona a
   assert.equal(c1.lineas.find(l=>l.id_producto==='PRD-002').resultado,'VARIACION_AUTORIZADA');
 
   // 6) Llegan las 20 cajas de evaporada: se prepara el total, se despacha, se entrega y se factura el resto.
+  await liberarProduccion(repo,h); // Calidad libera la producción de OP-EVA-1711 (disponible el martes)
   await prepararPedido(repo,{...h,lineas:[{id_producto:'PRD-001',cajas:180},{id_producto:'PRD-002',cajas:60},{id_producto:'PRD-003',cajas:120}]});
   const g2=await despachar(repo,h);
   assert.equal(g2.numero,'GR-002');assert.equal(g2.fecha,MAR);assert.deepEqual(g2.lineas,[{id_producto:'PRD-002',cajas:20}]);
@@ -208,10 +209,11 @@ test('Inventario y saldos: lo despachado baja el stock, la producción liberada 
   const g1=await despachar(repo,h);
   assert.equal(repo.inventario.salidas.reduce((t,l)=>t+l.cajas,0),340); // sale del inventario
   await confirmarRecepcion(repo,{...h,id_guia:g1.id});
-  // Sin cantidades, el almacén recuerda lo ya despachado; la producción solo cuenta si se incluye (liberación de Calidad).
+  // Sin cantidades, el almacén recuerda lo ya despachado; la producción solo cuenta cuando Calidad la libera.
   const sinProduccion=await prepararPedido(repo,h);
   assert.equal(sinProduccion.faltante_total,20);
-  const conProduccion=await prepararPedido(repo,{...h,incluir_produccion:true});
+  await liberarProduccion(repo,h);
+  const conProduccion=await prepararPedido(repo,h);
   assert.equal(conProduccion.completo,true);
   const g2=await despachar(repo,h);
   assert.deepEqual(g2.lineas,[{id_producto:'PRD-002',cajas:20}]);
@@ -235,4 +237,47 @@ test('Al detectar el faltante el agente propone solo (sin decidir) y la pantalla
   assert.equal(s.produccion[0].fecha_disponibilidad,MAR);
   const otra=await prepararPedido(repo,{...h,auto_proponer:true}); // repetir no crea otra solicitud
   assert.equal(otra.solicitud,null);assert.equal(repo.tablas.solicitudes_cambio_entrega.length,1);
+});
+
+// ---- Calidad: la producción solo cuenta cuando está liberada y disponible (observación de la revisión del PR) ----
+test('Producción sin liberar por Calidad: no se puede preparar, ni dictándola, ni despachar',async()=>{
+  const repo=casoPC4(),h={id_pedido:ID,hoy:VIE};
+  await prepararPedido(repo,h);
+  // El almacén dicta 360, pero 20 son producción pendiente de liberación: se rechaza y se explica por qué.
+  await assert.rejects(()=>prepararPedido(repo,{...h,lineas:[{id_producto:'PRD-001',cajas:180},{id_producto:'PRD-002',cajas:60},{id_producto:'PRD-003',cajas:120}]}),
+    /solo hay 40 disponibles.*20 cajas de producción pendientes de liberación de Calidad/);
+  assert.equal((await seguimiento(repo,ID)).cifras.preparado,340);
+  assert.equal(repo.tablas.liberaciones_calidad.length,0);
+});
+
+test('Calidad libera la producción solo desde su fecha de disponibilidad y queda en bitácora',async()=>{
+  const repo=casoPC4(),h={id_pedido:ID,hoy:VIE};
+  await prepararPedido(repo,h);
+  await assert.rejects(()=>liberarProduccion(repo,{...h,fecha:LUN}),/estará disponible el 2026-12-15; Calidad no puede liberarla antes/);
+  assert.equal((await repo.produccionAsignada())[0].estado,'CONDICIONAL');
+  const r=await liberarProduccion(repo,h); // por defecto, el día en que queda disponible
+  assert.equal(r.fecha,MAR);assert.equal(r.liberadas[0].cajas,20);assert.equal(r.liberadas[0].responsable,'Calidad (demo)');
+  assert.equal((await repo.produccionAsignada())[0].estado,'LIBERADA');
+  await assert.rejects(()=>liberarProduccion(repo,h),/No hay producción pendiente de liberación/);
+  const s=await seguimiento(repo,ID);
+  assert.ok(s.bitacora.some(b=>b.rol==='Calidad'&&b.accion.includes('Liberó 20 cajas de producción')));
+  assert.equal(s.produccion[0].estado,'LIBERADA');
+  const prep=await prepararPedido(repo,h); // ahora sí cuenta: 340 de stock + 20 liberadas
+  assert.equal(prep.completo,true);
+});
+
+test('La producción liberada no sale antes de su fecha de disponibilidad',async()=>{
+  const repo=casoPC4(),h={id_pedido:ID,hoy:VIE};
+  await prepararPedido(repo,h);await liberarProduccion(repo,h);await prepararPedido(repo,h);
+  // Con la promesa original (todo el lunes) el despacho cae el lunes, un día antes de que la producción esté disponible.
+  await assert.rejects(()=>despachar(repo,h),/antes del 2026-12-15, fecha en que queda disponible/);
+  const g=await despachar(repo,{...h,fecha:MAR});
+  assert.equal(g.lineas.reduce((t,l)=>t+l.cajas,0),360);
+  assert.equal(repo.inventario.salidas.reduce((t,l)=>t+l.cajas,0),360);
+});
+
+test('Despachar producción sin liberación se rechaza aunque esté preparada la cantidad',async()=>{
+  const repo=casoPC4(),h={id_pedido:ID,hoy:VIE};
+  await prepararPedido(repo,h);
+  await assert.rejects(()=>despachar(repo,{...h,lineas:[{id_producto:'PRD-002',cajas:60}]}),/solo hay 40 preparadas/); // R2 primero
 });

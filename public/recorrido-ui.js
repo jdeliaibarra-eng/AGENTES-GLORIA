@@ -60,11 +60,22 @@ export function vistaAlmacen(rec,h,n){
   <div class="card rc-strip"><span><b>Pedido:</b> ${rec.cifras.pedido} cajas</span><span><b>Preparado:</b> ${rec.cifras.preparado}</span><span><b>Despachado:</b> ${rec.cifras.despachado}</span><span><b>Estado:</b> ${h.badge(rec.pedido.estado.replaceAll('_',' '),'neutral')}</span></div>
   <div class="rc-grid2"><section class="card rc-bloque"><h2>Preparación del pedido</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>Producto</th><th>Pedido</th><th>Preparado</th><th>Faltante</th><th>Indicar preparado</th></tr></thead><tbody>
   ${rec.lineas.map(l=>`<tr class="${rec.cifras.preparado>0&&l.pedido>l.preparado?'rc-fila-alerta':''}"><td>${h.esc(nom(n,l.id_producto))}</td><td>${l.pedido}</td><td>${l.preparado}</td><td>${rec.cifras.preparado>0||rec.lineas.some(x=>x.preparado>0)?l.pedido-l.preparado:'—'}</td><td><input class="rc-num" type="number" min="${l.despachado}" max="${l.pedido}" step="1" data-prep="${h.esc(l.id_producto)}" value="${l.preparado||''}" placeholder="${l.pedido}" aria-label="Cajas preparadas de ${h.esc(nom(n,l.id_producto))}"/></td></tr>`).join('')}</tbody></table></div>
-  <div class="rc-acciones">${h.button('Preparar con el stock reservado','data-rec="preparar"','primary')}${h.button('Registrar cantidades indicadas','data-rec="preparar_manual"','secondary')}${rec.produccion.length?h.button('Incluir producción liberada','data-rec="preparar_produccion"','secondary'):''}</div>
-  <small class="rc-nota">«Registrar cantidades indicadas» sirve para dictar lo que se prepara (por ejemplo, 70 de 100). Nunca puede superar el pedido.</small></section>
+  <div class="rc-acciones">${h.button('Preparar con el stock reservado','data-rec="preparar"','primary')}${h.button('Registrar cantidades indicadas','data-rec="preparar_manual"','secondary')}</div>
+  <small class="rc-nota">«Registrar cantidades indicadas» sirve para dictar lo que se prepara (por ejemplo, 70 de 100). No puede superar el pedido ni lo que realmente hay: stock liberado por Calidad y producción ya liberada.</small></section>
   <section class="card rc-bloque"><h2>Guías de remisión</h2>${rec.guias.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Guía</th><th>Cajas</th><th>Fecha</th><th>Estado</th></tr></thead><tbody>${rec.guias.map(g=>`<tr><td>${h.esc(g.numero)}</td><td>${total(g.lineas)}</td><td>${h.day(g.fecha)}</td><td>${h.badge(g.estado==='ENTREGADA'?'Entregada':'Despachada',g.estado==='ENTREGADA'?'success':'warn')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="card empty">Aún no hay guías de remisión.</div>'}
-  <div class="rc-acciones">${h.button(`Despachar${porDespachar>0?` (${porDespachar} cajas)`:''}`,`data-rec="despachar" ${porDespachar>0?'':'disabled'}`,'primary')}</div>
-  <small class="rc-nota">Lo despachado baja del stock físico. No se despacha sin pedido aprobado ni más de lo preparado.</small></section></div>${aviso}`;
+  <div class="rc-acciones"><label class="field">Fecha de despacho (opcional) <input class="rc-num" style="width:150px" type="date" data-despacho-fecha aria-label="Fecha de despacho"/></label>${h.button(`Despachar${porDespachar>0?` (${porDespachar} cajas)`:''}`,`data-rec="despachar" ${porDespachar>0?'':'disabled'}`,'primary')}</div>
+  <small class="rc-nota">Lo despachado baja del stock físico. No se despacha sin pedido aprobado ni más de lo preparado.</small></section></div>${produccionCalidad(rec,h,n)}${aviso}`;
+}
+
+// Producción asignada al pedido: solo cuenta para preparar y despachar cuando Calidad (QM) la libera, y nunca antes de su fecha.
+function produccionCalidad(rec,h,n){
+  if(!rec.produccion?.length)return '';
+  const pendientes=rec.produccion.filter(p=>p.estado!=='LIBERADA');
+  const fechas=pendientes.map(p=>p.fecha_disponibilidad).sort(),desde=fechas[0],hasta=fechas.at(-1);
+  return `<section class="card rc-bloque"><h2>Producción asignada · liberación de Calidad</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>Producto</th><th>Cajas</th><th>Disponible desde</th><th>Estado</th></tr></thead><tbody>
+  ${rec.produccion.map(p=>`<tr><td>${h.esc(nom(n,p.id_producto))}</td><td>${p.cajas}</td><td>${h.day(p.fecha_disponibilidad)}</td><td>${p.estado==='LIBERADA'?h.badge('Liberada por Calidad','success'):h.badge('Pendiente de Calidad','warn')}</td></tr>`).join('')}</tbody></table></div>
+  ${pendientes.length?`<div class="rc-acciones"><label class="field">Fecha de liberación <input class="rc-num" style="width:150px" type="date" data-calidad-fecha value="${h.esc(hasta)}" min="${h.esc(desde)}" aria-label="Fecha de liberación de Calidad"/></label>${h.button('Registrar liberación de Calidad','data-rec="liberar_calidad"','secondary')}</div>`:''}
+  <small class="rc-nota">Calidad (QM) es quien libera la producción. Sin liberación esas cajas no cuentan para preparar ni se pueden despachar, y no salen antes de su fecha de disponibilidad.</small></section>`;
 }
 
 // ---------- Agente de Transporte ----------
