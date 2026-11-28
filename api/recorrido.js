@@ -6,7 +6,6 @@ import {prepararPedido,proponerCambioEntrega,responderClienteCambio,decidirCambi
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const id=(v,nombre)=>{if(typeof v!=='string'||!UUID.test(v))falla(`${nombre} inválido.`);return v;};
-const opcional=(v,nombre)=>v==null||v===''?undefined:id(v,nombre);
 // Solo se aceptan datos de negocio. El actor y el reloj los fija el servidor, no el navegador.
 const comunes=x=>({id_pedido:id(x.id_pedido,'Pedido')});
 const acciones={

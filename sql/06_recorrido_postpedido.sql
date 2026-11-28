@@ -1,5 +1,6 @@
 -- RECORRIDO POSTERIOR AL PEDIDO (PC4): almacén → despacho → entrega → factura → cuenta por cobrar → conciliación → OTIF.
--- Ejecutar una vez DESPUÉS de 03_simulaciones_aisladas.sql (no depende de 05). Datos sintéticos; no toca public.* ni sesiones existentes.
+-- Ejecutar DESPUÉS de 01 a 05 (el botón «Iniciar caso PC4» usa los datos del caso de 05). Solo crea funciones en public: no toca
+-- tablas existentes ni simulaciones abiertas. Es seguro volver a ejecutarlo. Datos sintéticos.
 -- Cada simulación crea estas tablas en SU esquema demo_<uuid> la primera vez que usa el recorrido (idempotente),
 -- por eso funciona también con las simulaciones que ya estaban abiertas. Nunca se reinicia lo ya registrado.
 

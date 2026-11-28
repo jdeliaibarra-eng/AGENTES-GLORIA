@@ -2,6 +2,7 @@
 // la promesa original no se puede reescribir y la bitácora solo admite altas.
 const TABLAS=['promesas_entrega','preparaciones','solicitudes_cambio_entrega','guias_remision','recepciones','facturas','cuentas_por_cobrar','cobros','conciliaciones','bitacora_eventos','liberaciones_calidad'];
 const clonar=x=>JSON.parse(JSON.stringify(x));
+const valido=(r,fecha)=>(r.calidad||'LIBERADO')==='LIBERADO'&&(!r.vence||!fecha||r.vence>fecha);
 
 export function repoMemoria({pedido,reservado=[],produccion:asignada=[]}){
   // La producción nace CONDICIONAL (pendiente de Calidad); solo la LIBERADA puede prepararse y despacharse.
@@ -10,14 +11,17 @@ export function repoMemoria({pedido,reservado=[],produccion:asignada=[]}){
   let n=0;
   const inventario={salidas:[],deuda:0};
   return {
-    pedidoActual:pedido,tablas:t,inventario,
+    pedidoActual:pedido,tablas:t,inventario,lotes:reservado,
     // Igual que en PostgreSQL: lo despachado consume primero la reserva de stock y luego la producción asignada.
-    async descontarStock(id,lineas){
+    // Mismo criterio que PostgreSQL: solo lotes liberados y vigentes en la fecha, y solo producción liberada; si no alcanza, falla.
+    async descontarStock(id,lineas,fecha){
       for(const l of lineas){
         let resto=l.cajas;
-        for(const lista of [reservado,produccion])for(const r of lista.filter(x=>x.id_producto===l.id_producto)){
+        const validas=[...reservado.filter(r=>valido(r,fecha)),...produccion.filter(p=>p.estado==='LIBERADA')];
+        for(const r of validas.filter(x=>x.id_producto===l.id_producto)){
           const u=Math.min(resto,r.cajas);r.cajas-=u;resto-=u;
         }
+        if(resto>0)throw new Error(`Inventario insuficiente de ${l.id_producto}: faltan ${resto} cajas`);
         inventario.salidas.push({...l});
       }
       for(const lista of [reservado,produccion])for(let i=lista.length-1;i>=0;i--)if(lista[i].cajas<=0)lista.splice(i,1);
@@ -37,7 +41,8 @@ export function repoMemoria({pedido,reservado=[],produccion:asignada=[]}){
       Object.assign(f,clonar(cambios));return clonar(f);
     },
     async setEstadoPedido(id,estado){pedido.estado=estado;},
-    async reservadoStock(){return clonar(reservado);},
+    // Un lote cuenta solo si sigue liberado por Calidad y vigente en la fecha (por defecto liberado y sin vencimiento).
+    async reservadoStock(id,fecha){return clonar(reservado.filter(r=>valido(r,fecha)));},
     async produccionAsignada(){return clonar(produccion);},
     async liberarProduccion(id,ids){for(const p of produccion)if(ids.includes(p.id_asignacion))p.estado='LIBERADA';}
   };

@@ -10,12 +10,12 @@ const dinero=n=>Math.round(n*100)/100;
 
 // Pedido de La Alameda (caso PC4): 360 cajas prometidas completas el lunes. El almacén solo tiene 340 liberadas;
 // las otras 20 de evaporada dependen de la orden de producción OP-EVA-1711, disponible el martes.
-function casoPC4(){
+function casoPC4(lotes){
   const lineas=[{id_producto:'PRD-001',cajas:180,precio_unitario:60,descuento_pct:0},{id_producto:'PRD-002',cajas:60,precio_unitario:58,descuento_pct:0},{id_producto:'PRD-003',cajas:120,precio_unitario:62,descuento_pct:0}];
   return repoMemoria({
     pedido:{id_pedido:ID,id_cliente:'CLI-LA-001',estado:'PROGRAMADO_CONDICIONAL',total:25629.6,forma_pago:'CREDITO',plazo_credito_dias:30,lineas,
       entregas:lineas.map(l=>({id_producto:l.id_producto,cajas:l.cajas,fecha:LUN,origen:'STOCK'}))},
-    reservado:[{id_producto:'PRD-001',cajas:180},{id_producto:'PRD-002',cajas:40},{id_producto:'PRD-003',cajas:120}],
+    reservado:lotes||[{id_producto:'PRD-001',cajas:180},{id_producto:'PRD-002',cajas:40},{id_producto:'PRD-003',cajas:120}],
     produccion:[{id_producto:'PRD-002',cajas:20,fecha_disponibilidad:MAR}]
   });
 }
@@ -280,4 +280,42 @@ test('Despachar producción sin liberación se rechaza aunque esté preparada la
   const repo=casoPC4(),h={id_pedido:ID,hoy:VIE};
   await prepararPedido(repo,h);
   await assert.rejects(()=>despachar(repo,{...h,lineas:[{id_producto:'PRD-002',cajas:60}]}),/solo hay 40 preparadas/); // R2 primero
+});
+
+// ---- Stock: un lote bloqueado o vencido no cuenta (observación de la revisión del PR) ----
+const lotes=(eva)=>[{id_producto:'PRD-001',cajas:180},{id_producto:'PRD-002',cajas:40,...eva},{id_producto:'PRD-003',cajas:120}];
+
+test('Un lote bloqueado por Calidad no cuenta para preparar, ni siquiera dictándolo',async()=>{
+  const repo=casoPC4(lotes({calidad:'BLOQUEADO'})),h={id_pedido:ID,hoy:VIE};
+  const prep=await prepararPedido(repo,h); // por defecto: solo lo que está liberado
+  assert.equal(prep.faltante_total,60);assert.equal((await seguimiento(repo,ID)).lineas.find(l=>l.id_producto==='PRD-002').preparado,0);
+  await assert.rejects(()=>prepararPedido(repo,{...h,lineas:[{id_producto:'PRD-001',cajas:180},{id_producto:'PRD-002',cajas:40},{id_producto:'PRD-003',cajas:120}]}),/solo hay 0 disponibles/);
+});
+
+test('Un lote que vence antes de la fecha del despacho no se descuenta ni se despacha',async()=>{
+  const repo=casoPC4(lotes({vence:LUN})),h={id_pedido:ID,hoy:VIE}; // vence el lunes: el lunes ya no es vigente
+  const prep=await prepararPedido(repo,h);
+  assert.equal(prep.completo,false);assert.equal(prep.faltante_total,20); // el viernes todavía está vigente: se prepara
+  await assert.rejects(()=>despachar(repo,{...h,fecha:LUN}),/PRD-002/); // el día del despacho ya no cuenta
+  assert.equal(repo.inventario.salidas.length,0); // nada salió del inventario
+});
+
+test('Un lote que se bloquea DESPUÉS de preparar tampoco se despacha (mismo criterio al descontar)',async()=>{
+  const repo=casoPC4(),h={id_pedido:ID,hoy:VIE};
+  await prepararPedido(repo,h);
+  assert.equal((await seguimiento(repo,ID)).cifras.preparado,340); // preparado con el lote aún liberado
+  repo.lotes.find(x=>x.id_producto==='PRD-002').calidad='BLOQUEADO'; // Calidad bloquea el lote de evaporada ya reservado
+  await assert.rejects(()=>despachar(repo,h),/PRD-002/);
+  assert.equal(repo.inventario.salidas.length,0); // no salió nada del inventario
+  await assert.rejects(()=>repo.descontarStock(ID,[{id_producto:'PRD-002',cajas:40}],LUN),/Inventario insuficiente de PRD-002: faltan 40/);
+});
+
+test('El descuento de inventario nunca ignora un faltante ni consume producción sin liberar',async()=>{
+  const repo=casoPC4(lotes({calidad:'BLOQUEADO'}));
+  // 40 de evaporada solo existen en un lote bloqueado y 20 en producción SIN liberar: no hay de dónde descontar.
+  await assert.rejects(()=>repo.descontarStock(ID,[{id_producto:'PRD-002',cajas:40}],VIE),/Inventario insuficiente de PRD-002: faltan 40/);
+  await assert.rejects(()=>repo.descontarStock(ID,[{id_producto:'PRD-002',cajas:20}],VIE),/Inventario insuficiente/);
+  await repo.liberarProduccion(ID,['ASIG-PRD-002']); // ya liberada por Calidad: ahora sí
+  await repo.descontarStock(ID,[{id_producto:'PRD-002',cajas:20}],VIE);
+  assert.equal(repo.inventario.salidas.reduce((t,l)=>t+l.cajas,0),20);
 });

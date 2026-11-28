@@ -38,7 +38,9 @@ function mostrarResumenFinal(q){
 }
 const dato=(str)=>esc(str);
 let toastTimer;
-function toast(mensaje,esError=false){const t=$('#toast');t.textContent=mensaje;t.className='toast'+(esError?' error':'');t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true},6000);}
+// Los mensajes del servidor pueden citar códigos internos (PRD-002): se muestran con el nombre de la leche.
+const sinCodigos=m=>String(m??'').replace(/PRD-\d{3}/g,id=>app.datos?.productos?.find(p=>p.id_producto===id)?.nombre||id);
+function toast(mensaje,esError=false){const t=$('#toast');t.textContent=sinCodigos(mensaje);t.className='toast'+(esError?' error':'');t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true},6000);}
 // Las lecturas (GET) se reintentan una vez ante un corte transitorio; las escrituras (POST) NO,
 // para no duplicar mensajes, cotizaciones ni pedidos. Todas tienen un tiempo máximo de espera.
 const pausaMs=ms=>new Promise(r=>setTimeout(r,ms));

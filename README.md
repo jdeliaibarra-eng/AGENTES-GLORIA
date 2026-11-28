@@ -1,4 +1,4 @@
-# Agente Comercial Gloria — PC3 SIE (UNI)
+# Agente Comercial Gloria — PC3 y PC4 SIE (UNI)
 
 Prototipo académico **independiente del proyecto previo**. Asesor B2B de productos lácteos, diseñado para **Comercial La Alameda S.A.C.** y clientes mayoristas/distribuidores.
 
@@ -22,7 +22,7 @@ El video documenta un recorrido; para la evaluación en vivo, abrir la página y
 ## 1. Crear base de datos nueva en Supabase
 
 1. Ve a <https://supabase.com/dashboard> y crea un **proyecto nuevo** para este repositorio. No utilices el proyecto anterior si deseas mantenerlos independientes.
-2. En **SQL Editor**, ejecuta en orden `sql/01_esquema.sql`, `sql/02_datos_demo.sql`, `sql/03_simulaciones_aisladas.sql`, `sql/04_cotizaciones_multiproducto.sql` y `sql/05_escenario_pc3_360.sql`. El último instala el escenario académico PC3 sin cambiar los datos base de la demo normal. Si el proyecto ya funciona, no vuelvas a ejecutar los scripts de instalación; aplica solo migraciones pendientes.
+2. En **SQL Editor**, ejecuta en orden `sql/01_esquema.sql`, `sql/02_datos_demo.sql`, `sql/03_simulaciones_aisladas.sql`, `sql/04_cotizaciones_multiproducto.sql` y `sql/05_escenario_pc3_360.sql`; para la PC4 agrega `sql/06_recorrido_postpedido.sql` (recorrido del pedido hasta el cobro; ver `FLUJO_PC4.md`). El de la PC3 instala el escenario académico sin cambiar los datos base de la demo normal; el de la PC4 solo crea funciones y no toca tablas existentes. Si el proyecto ya funciona, no vuelvas a ejecutar los scripts de instalación; aplica solo migraciones pendientes.
 3. En **Project Settings → Database → Connection string**, copia el URI del **Session Pooler** (o el método de conexión disponible). Revisa si el entorno de Vercel necesita IPv4. Usa `sslmode=require` cuando corresponda.
 4. Una contraseña que contenga caracteres reservados como `@`, `#`, `/` debe ir codificada en la URL (`@` se convierte en `%40`).
 
@@ -32,7 +32,7 @@ El esquema crea las tablas `clientes`, `contactos_cliente`, `direcciones_entrega
 
 ## 2. Código y despliegue
 
-Repositorio: **`sebascarl28/Agente-Comercial-Gloria`**. El código vive en `public/` (interfaz), `api/` (endpoints), `lib/` (reglas y servicios), `sql/` (instalación y escenario PC3) y `tests/` (pruebas). Los cambios se revisan en una rama y se unen a `main` mediante una pull request. Vercel despliega automáticamente los cambios de `main` si el proyecto conserva su integración con GitHub.
+Repositorio: **`sebascarl28/Agente-Comercial-Gloria`**. El código vive en `public/` (interfaz), `api/` (endpoints), `lib/` (reglas y servicios), `sql/` (instalación y escenarios PC3 y PC4) y `tests/` (pruebas). Los cambios se revisan en una rama y se unen a `main` mediante una pull request. Vercel despliega automáticamente los cambios de `main` si el proyecto conserva su integración con GitHub.
 
 ## 3. Configurar Vercel
 
