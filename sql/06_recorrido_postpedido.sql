@@ -35,7 +35,9 @@ BEGIN
     RAISE EXCEPTION 'La sesión de demostración no está inicializada';
   END IF;
   -- Si las tablas ya existen, jamás se reinician pedidos, guías, facturas ni bitácora de esta sesión.
-  IF to_regclass(format('%I.liberaciones_calidad',v_sc)) IS NOT NULL THEN
+  -- Marcador de instalación completa: la última tabla y la última columna agregadas. Si falta alguna, se completa (todo es idempotente).
+  IF to_regclass(format('%I.liberaciones_calidad',v_sc)) IS NOT NULL
+     AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=v_sc AND table_name='recepciones' AND column_name='constancia') THEN
     RETURN;
   END IF;
 
@@ -107,6 +109,9 @@ BEGIN
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_plan text NOT NULL, id_producto text NOT NULL,
     cajas integer NOT NULL CHECK (cajas>0), fecha date NOT NULL, responsable text NOT NULL,
     creado_en timestamptz NOT NULL DEFAULT now())$q$,v_sc);
+  -- Transporte (TMS simulado): vehículo, ruta y ventana de cada guía; y la constancia de entrega (POD: quién recibe y a qué hora).
+  EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS transporte jsonb',v_sc);
+  EXECUTE format('ALTER TABLE %I.recepciones ADD COLUMN IF NOT EXISTS constancia jsonb',v_sc);
   EXECUTE format('CREATE INDEX IF NOT EXISTS ix_bitacora_pedido ON %I.bitacora_eventos (id_pedido,creado_en)',v_sc);
   EXECUTE format('CREATE INDEX IF NOT EXISTS ix_guias_pedido ON %I.guias_remision (id_pedido)',v_sc);
   EXECUTE format('CREATE INDEX IF NOT EXISTS ix_facturas_pedido ON %I.facturas (id_pedido)',v_sc);

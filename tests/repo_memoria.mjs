@@ -26,6 +26,8 @@ export function repoMemoria({pedido,reservado=[],produccion:asignada=[]}){
       }
       for(const lista of [reservado,produccion])for(let i=lista.length-1;i>=0;i--)if(lista[i].cajas<=0)lista.splice(i,1);
     },
+    // Lotes asignados al pedido (picking): por defecto un lote por producto en el Almacén Central.
+    async lotesReservados(){return clonar(reservado.map(r=>({id_lote:r.id_lote||'LOT-'+r.id_producto,id_producto:r.id_producto,almacen:r.almacen||'Almacén Central',calidad:r.calidad||'LIBERADO',fecha_vencimiento:r.vence||'2027-06-30',cajas:r.cajas})));},
     async ajustarDeuda(idCliente,monto){inventario.deuda=Math.round((inventario.deuda+monto)*100)/100;},
     async pedido(id){return id===pedido.id_pedido?clonar(pedido):null;},
     async datos(){
