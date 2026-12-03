@@ -8,17 +8,17 @@ Este repositorio contiene un **prototipo académico** con datos sintéticos. Des
 |---|---|
 | Interfaz y recursos gráficos | `public/` |
 | API y reglas comerciales/ERP simulado | `api/`, `lib/` |
-| Esquema, datos ficticios y escenario PC3 | `sql/01_esquema.sql` a `sql/05_escenario_pc3_360.sql` |
+| Esquema, datos ficticios y escenarios PC3 y PC4 | `sql/01_esquema.sql` a `sql/06_recorrido_postpedido.sql` |
 | Configuración y dependencias | `vercel.json`, `package.json` |
 | Guía de instalación y arquitectura | `README.md`, `FLUJO_DEL_AGENTE.md` |
-| Casos y pruebas automatizadas | `PRUEBAS_PC3.md`, `tests/` |
+| Casos y pruebas automatizadas | `PRUEBAS_PC3.md`, `FLUJO_PC4.md`, `tests/` |
 
 ## Ejecutar y evaluar
 
 1. Se requiere Node.js **20 o posterior**, una base PostgreSQL en Supabase, un proyecto Vercel y, para conversación con IA, una cuenta/API key de DeepSeek o Groq. La dependencia npm directa es `pg` (`^8.13.0`), declarada en `package.json`; `npm install` obtiene sus dependencias transitivas. No se distribuye `node_modules`.
-2. En una base **nueva**, ejecutar los cinco archivos de `sql/` en orden numérico. Contienen exclusivamente datos de demostración; el escenario PC3 incluye 360 cajas, un faltante de 20 de evaporada y producción prevista. No volver a ejecutar la carga inicial sobre una base que ya esté en uso.
+2. En una base **nueva**, ejecutar los archivos de `sql/` en orden numérico (`01` a `06`; el `06` es el recorrido de la PC4). Contienen exclusivamente datos de demostración; el escenario PC3 incluye 360 cajas, un faltante de 20 de evaporada y producción prevista. No volver a ejecutar la carga inicial sobre una base que ya esté en uso.
 3. En Vercel, importar este repositorio y configurar `DATABASE_URL` y al menos una de `DEEPSEEK_API_KEY` o `GROQ_API_KEY`; `GROQ_MODEL` es opcional. No hay PIN de acceso a la demo, Finanzas o Jefatura. Los pasos de despliegue y límites de la simulación se explican en `README.md`. El chat funciona en modo guiado cuando ninguna IA está disponible, con respuestas conversacionales más limitadas.
-4. Para verificar el código sin credenciales: `npm install`, `npm test` y `npm run check`. Para evaluar la aplicación desplegada: [agente-comercial-gloria.vercel.app](https://agente-comercial-gloria.vercel.app/). La vista **Venta normal** muestra el flujo común; **Caso PC3 · 360 cajas** muestra el faltante y el escalamiento. Usa **Nueva simulación** antes de cada recorrido independiente.
+4. Para verificar el código sin credenciales: `npm install`, `npm test` y `npm run check`. Para evaluar la aplicación desplegada: [agente-comercial-gloria.vercel.app](https://agente-comercial-gloria.vercel.app/). La vista **Venta normal** muestra el flujo común; **Caso PC3 · 360 cajas** muestra el faltante y el escalamiento; **Caso PC4 · 360 cajas** (`/?escenario=pc4`) continúa el pedido hasta el cobro, con almacén, transporte, finanzas, conciliación y evidencia (guía completa en `FLUJO_PC4.md`). Usa **Nueva simulación** antes de cada recorrido independiente.
 
 ## Accesos y privacidad
 
