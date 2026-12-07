@@ -4,3 +4,12 @@
 .scenario-link{display:inline-block;text-decoration:none;color:#1855a7;background:white;border:1px solid #bcd4f8;border-radius:9px;padding:9px 12px;font-weight:700}
 .scenario-link.selected{background:var(--blue);color:white;border-color:var(--blue)}
 .scenario-link:focus-visible{outline:3px solid #85aff3;outline-offset:2px}
+
+/* Separación de vistas: cliente (solo lo suyo) y personal de Gloria (jefatura y finanzas) */
+body.modo-cliente [data-solo="personal"]{display:none!important}
+body.modo-personal [data-solo="cliente"]{display:none!important}
+body.modo-cliente .top-tabs{visibility:hidden}
+.role-switch{display:flex;background:#edf3fd;border-radius:12px;padding:3px;gap:2px}
+.role-btn{border:0;background:transparent;padding:8px 12px;border-radius:9px;font-size:12px;font-weight:700;color:var(--navy);white-space:nowrap}
+.role-btn.selected{background:var(--blue);color:#fff;box-shadow:0 3px 8px #1c65df30}
+.scenario-actions{margin-left:auto;display:flex;gap:8px;align-items:center}

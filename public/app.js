@@ -103,8 +103,7 @@ async function elegirVista(view){
 function cambiarCliente(id){app.clienteId=id;app.cotizacionId=null;app.conversacionId=null;app.mensajes=[];app.view=vistaInicial();cargar();}
 function menu(){
   aplicarRol();
-  // «Agente Comercial» (sublista) comparte vista con «Atención de Clientes»: solo esta se resalta.
-  $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===app.view&&!(b.classList.contains('side-sub-link')&&app.view==='chat')));
+  $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===app.view));
   const topActual=['finanzas','jefatura'].includes(app.view)?app.view:'chat';
   $$('[data-top]').forEach(b=>b.classList.toggle('selected',b.dataset.top===topActual));
   const corte=ES_CASO_PC3&&app.datos?.escenario_pc3?.fecha_corte;
