@@ -1,27 +1,25 @@
 const $ = (sel,root=document) => root.querySelector(sel);
 const $$ = (sel,root=document) => [...root.querySelectorAll(sel)];
-import {nombresProducto,sinPedido,panelSeguimiento,mensajeCambioEntrega,vistaAlmacen,vistaTransporte,vistaMantenimiento,vistaFinanzas,vistaEvidencia,cambioEntregaJefatura,documento,trackerCliente,vistaSeguimientoPersonal} from './recorrido-ui.js?v=pc4';
 const ESCENARIO=new URLSearchParams(location.search).get('escenario');
-const ES_CASO_PC4=ESCENARIO==='pc4';
-// El caso PC4 usa los mismos datos y fechas del caso PC3 (escenario del servidor) y le suma el pedido ya confirmado.
-const ES_CASO_PC3=ESCENARIO==='pc3'||ES_CASO_PC4;
+
+const ES_CASO_PC3=ESCENARIO==='pc3';
 const PENDIENTE_MENSAJE_PC3='gloria_demo_pc3_mensaje_pendiente';
 function solicitaCasoPC3(texto=''){
   const m=String(texto).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
   return /\b(?:caso\s+pc\s*3|escenario\s+pc\s*3|caso\s+del\s+informe)\b/.test(m)
     && /\b(?:quiero|prepara|preparar|iniciar|inicia|simular|mostrar|probar|trabajar|activar)\b/.test(m);
 }
-const DEMO_SESION_KEY=ES_CASO_PC4?'gloria_demo_session_pc4':ES_CASO_PC3?'gloria_demo_session_pc3_informe':'gloria_demo_session_v1';
+const DEMO_SESION_KEY=ES_CASO_PC3?'gloria_demo_session_pc3_informe':'gloria_demo_session_v1';
 function nuevaSesionId(){
   const id=crypto.randomUUID();
   sessionStorage.setItem(DEMO_SESION_KEY,id);
   return id;
 }
 const sesionActual=sessionStorage.getItem(DEMO_SESION_KEY)||nuevaSesionId();
-// Vista del CLIENTE (solo el chat y lo suyo) o del PERSONAL de Gloria (agentes, jefatura, finanzas, evidencia). Es un simulador: no hay inicio de sesión.
+// Vista del CLIENTE (solo el chat y lo suyo) o del PERSONAL de Gloria (jefatura, finanzas). Es un simulador: no hay inicio de sesión.
 const ROL_KEY='gloria_rol_v1';
 const rolInicial=(()=>{try{const r=new URLSearchParams(location.search).get('vista')||sessionStorage.getItem(ROL_KEY);return r==='personal'?'personal':'cliente';}catch{return 'cliente';}})();
-const app={sesionId:sesionActual,view:rolInicial==='personal'?'ag_comercial':'chat',rol:rolInicial,clienteId:'CLI-LA-001',cotizacionId:null,conversacionId:null,mensajes:[],datos:null,staff:{finanzas:[],jefatura:[]},ultimoMotor:null,ultimoProveedor:null,diagnosticoGroq:null,busy:false,recorrido:null,recorridoError:null};
+const app={sesionId:sesionActual,view:rolInicial==='personal'?'clientes':'chat',rol:rolInicial,clienteId:'CLI-LA-001',cotizacionId:null,conversacionId:null,mensajes:[],datos:null,staff:{finanzas:[],jefatura:[]},ultimoMotor:null,ultimoProveedor:null,diagnosticoGroq:null,busy:false};
 const esc=x=>String(x??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const money=x=>new Intl.NumberFormat('es-PE',{style:'currency',currency:'PEN'}).format(Number(x||0));
 const day=x=>!x?'—':new Date(String(x).slice(0,10)+'T12:00:00Z').toLocaleDateString('es-PE',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'});
@@ -67,63 +65,7 @@ async function api(url,{method='GET',body}={}){
     throw error;
   }
 }
-// ---- Recorrido posterior al pedido (PC4): seguimiento, agentes por área y evidencia ----
-const VISTAS_REC=['ag_comercial','ag_almacen','ag_transporte','ag_mantenimiento','ag_finanzas','evidencia'];
-const hUI={esc,money,day,badge,button,head,fechaLarga:iso=>fechaLarga(iso)};
-const pedidoActual=()=>app.datos?.cliente?.pedidos?.[0]||null;
-// El recorrido solo se consulta donde se usa (no frena el resto de la aplicación ni exige el SQL 06 en la venta normal).
-function necesitaRecorrido(){return !!pedidoActual()&&(VISTAS_REC.includes(app.view)||app.view==='jefatura'||(ES_CASO_PC4&&app.view==='chat'));}
-async function cargarRecorrido(){
-  const p=pedidoActual();
-  if(!p||!necesitaRecorrido()){app.recorrido=null;app.recorridoError=null;return;}
-  try{const d=await api('/api/recorrido?id_pedido='+encodeURIComponent(p.id_pedido));app.recorrido=d.seguimiento;app.recorridoError=null;}
-  catch(err){app.recorrido=null;app.recorridoError=err.message;}
-}
-const TITULOS_REC={ag_comercial:['📋','Agente Comercial · seguimiento','Vista interna: estado del pedido, indicadores y reglas de control.'],ag_almacen:['📦','Agente de Almacén','Preparación, despacho y control del pedido.'],ag_transporte:['🚚','Agente de Transporte','Entrega al cliente y confirmación de recepción.'],ag_mantenimiento:['🛠','Agente de Mantenimiento','Impacto de paradas en la producción.'],ag_finanzas:['🏦','Agente de Finanzas','Facturación, cuentas por cobrar y conciliación.'],evidencia:['🗂','Evidencia y control del pedido','Qué pasó, quién lo aprobó y cómo cuadran los documentos.']};
-function avisoRecorrido(){
-  if(app.recorridoError)return `<div class="notice error"><strong>No se pudo cargar el recorrido del pedido.</strong> ${esc(app.recorridoError)}<br/><small>Si es la primera vez, comprueba que el administrador ejecutó <code>sql/06_recorrido_postpedido.sql</code> en Supabase.</small></div>`;
-  return '<div class="loader"><div class="spin"></div><p>Cargando el recorrido del pedido...</p></div>';
-}
-function recorridoView(v){
-  const n=nombresProducto(app.datos.productos),t=TITULOS_REC[v];
-  if(v==='ag_mantenimiento')return vistaMantenimiento(app.datos,app.recorrido,hUI,n);
-  if(!pedidoActual())return head(...t)+sinPedido(hUI);
-  if(!app.recorrido)return head(...t)+avisoRecorrido();
-  return {ag_comercial:vistaSeguimientoPersonal,ag_almacen:vistaAlmacen,ag_transporte:vistaTransporte,ag_finanzas:vistaFinanzas,evidencia:vistaEvidencia}[v](app.recorrido,hUI,n);
-}
-const MENSAJES_REC={
-  preparar:r=>r.completo?'Pedido preparado completo.':`Preparación registrada: faltan ${r.faltante_total} cajas.${r.solicitud?' El agente propuso una entrega parcial y la escaló a Jefatura Comercial.':''}`,
-  liberar_calidad:r=>`Calidad liberó ${r.liberadas.reduce((t,x)=>t+x.cajas,0)} cajas de producción el ${day(r.fecha)}.`,
-  despachar:r=>`Despachado con la guía ${r.numero}.`,confirmar_recepcion:()=>'Recepción confirmada. El OTIF se recalculó.',
-  facturar:r=>`Factura ${r.factura.numero} emitida por ${money(r.factura.total)}.`,conciliar:r=>`Conciliación: ${String(r.estado).replaceAll('_',' ').toLowerCase()}.`,
-  registrar_cobro:()=>'Cobro registrado.',responder_cambio_entrega:r=>r.estado==='RECHAZADA_CLIENTE'?'Rechazaste la nueva entrega.':r.estado==='APLICADA'?'Aceptado: ya rige la promesa renegociada.':'Aceptaste la nueva entrega; falta la aprobación de Jefatura Comercial.',
-  decidir_cambio_entrega:r=>r.estado==='APLICADA'?'Aprobado: ya rige la promesa renegociada.':r.estado==='APROBADA_JEFATURA'?'Aprobado; falta la aceptación del cliente.':'Cambio de entrega rechazado.'
-};
-async function accionRecorrido(el){
-  const p=pedidoActual();if(!p)return toast('Primero confirma un pedido.',true);
-  const sol=el.dataset.sol,comentario=$('[data-cambio-comentario]')?.value||'';
-  const acciones={
-    preparar:['preparar',{}],liberar_calidad:['liberar_calidad',{fecha:$('[data-calidad-fecha]')?.value||undefined}],
-    preparar_manual:['preparar',{lineas:$$('[data-prep]').map(i=>({id_producto:i.dataset.prep,cajas:Number(i.value||0)})).filter(l=>l.cajas>0)}],
-    despachar:['despachar',{vehiculo:$('[data-veh]')?.value||undefined,ventana:$('[data-ventana]')?.value||undefined,fecha:$('[data-despacho-fecha]')?.value||undefined}],recepcion:['confirmar_recepcion',{id_guia:el.dataset.guia,recibido_por:$(`[data-pod-nombre="${el.dataset.guia}"]`)?.value||'',hora:$(`[data-pod-hora="${el.dataset.guia}"]`)?.value||''}],facturar:['facturar',{}],conciliar:['conciliar',{}],
-    cobrar:['registrar_cobro',{id_cxc:el.dataset.cxc,monto:Number($(`[data-cobro="${el.dataset.cxc}"]`)?.value)}],
-    cliente_acepta:['responder_cambio_entrega',{id_solicitud:sol,aceptar:true}],cliente_rechaza:['responder_cambio_entrega',{id_solicitud:sol,aceptar:false}],
-    jefatura_aprueba:['decidir_cambio_entrega',{id_solicitud:sol,decision:'APROBAR',comentario}],jefatura_rechaza:['decidir_cambio_entrega',{id_solicitud:sol,decision:'RECHAZAR',comentario}]
-  };
-  const par=acciones[el.dataset.rec];if(!par)return;
-  const [accion,extra]=par;
-  const d=await api('/api/recorrido',{method:'POST',body:{accion,id_pedido:p.id_pedido,...extra}});
-  app.recorrido=d.seguimiento;app.recorridoError=null;
-  toast((MENSAJES_REC[accion]||(()=>'Operación registrada.'))(d.resultado));
-  await cargar({silencioso:true,recorridoListo:true});
-}
-async function iniciarCasoPC4(){
-  const d=await api('/api/recorrido',{method:'POST',body:{accion:'iniciar_caso_pc4'}});
-  app.recorrido=d.seguimiento;app.view=vistaInicial();
-  toast(d.resultado.ya_iniciado?'El caso PC4 ya estaba iniciado.':'Caso PC4 listo: pedido confirmado de 360 cajas, prometido completo.');
-  await cargar({silencioso:true});
-}
-async function cargar({silencioso=false,recorridoListo=false}={}){
+async function cargar({silencioso=false}={}){
   try{
     const qs=new URLSearchParams({cliente_id:app.clienteId});if(app.cotizacionId)qs.set('cotizacion_id',app.cotizacionId);
     const d=await api('/api/bootstrap?'+qs);
@@ -134,7 +76,6 @@ async function cargar({silencioso=false,recorridoListo=false}={}){
     }
     if(!app.cotizacionId && d.cotizacion?.id_cotizacion)app.cotizacionId=d.cotizacion.id_cotizacion;
     if(!d.cliente && d.clientes.length)app.clienteId=d.clientes[0].id_cliente;
-    if(!recorridoListo)await cargarRecorrido();
     render();
   }catch(err){
     if(silencioso)toast(err.message,true);
@@ -142,7 +83,7 @@ async function cargar({silencioso=false,recorridoListo=false}={}){
   }
 }
 const VISTAS_CLIENTE=['chat','productos','cotizaciones','pedidos'];
-const vistaInicial=()=>app.rol==='personal'?'ag_comercial':'chat';
+const vistaInicial=()=>app.rol==='personal'?'clientes':'chat';
 const permitida=v=>app.rol==='personal'?v!=='chat':VISTAS_CLIENTE.includes(v);
 function aplicarRol(){
   document.body.classList.toggle('modo-personal',app.rol==='personal');
@@ -155,27 +96,24 @@ function setRol(rol){
   elegirVista(vistaInicial());
 }
 async function elegirVista(view){
-  if(view==='agentes')view='ag_almacen';
   if(!permitida(view))view=vistaInicial();
   app.view=view;render();
   if(['finanzas','jefatura'].includes(view))cargarStaff(view);
-  if(necesitaRecorrido()){await cargarRecorrido();render();}
 }
 function cambiarCliente(id){app.clienteId=id;app.cotizacionId=null;app.conversacionId=null;app.mensajes=[];app.view=vistaInicial();cargar();}
 function menu(){
   aplicarRol();
   // «Agente Comercial» (sublista) comparte vista con «Atención de Clientes»: solo esta se resalta.
   $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===app.view&&!(b.classList.contains('side-sub-link')&&app.view==='chat')));
-  const topActual=['finanzas','jefatura','evidencia'].includes(app.view)?app.view:app.view.startsWith('ag_')?'agentes':'chat';
+  const topActual=['finanzas','jefatura'].includes(app.view)?app.view:'chat';
   $$('[data-top]').forEach(b=>b.classList.toggle('selected',b.dataset.top===topActual));
-  $('#subAgentes')?.classList.toggle('abierto',app.view.startsWith('ag_')||$('#subAgentes').classList.contains('abierto'));
   const corte=ES_CASO_PC3&&app.datos?.escenario_pc3?.fecha_corte;
   // En el caso PC3 la pantalla muestra la fecha SIMULADA (la del caso), no la real, para que todo sea coherente.
   $('#dateBadge').textContent=corte?'Simulación: '+new Intl.DateTimeFormat('es-PE',{timeZone:'UTC',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(new Date(corte+'T12:00:00Z')):new Intl.DateTimeFormat('es-PE',{timeZone:'America/Lima',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(new Date());
 }
 function render(){menu();if(!app.datos)return;
   const v=app.view;
-  $('#workspace').innerHTML=selectorEscenario()+(v==='chat'?chatView():v==='clientes'?clientesView():v==='productos'?productosView():v==='cotizaciones'?cotizacionesView():v==='pedidos'?pedidosView():v==='stock'?stockView():v==='produccion'?produccionView():v==='finanzas'||v==='jefatura'?staffView(v):VISTAS_REC.includes(v)?recorridoView(v):chatView());
+  $('#workspace').innerHTML=selectorEscenario()+(v==='chat'?chatView():v==='clientes'?clientesView():v==='productos'?productosView():v==='cotizaciones'?cotizacionesView():v==='pedidos'?pedidosView():v==='stock'?stockView():v==='produccion'?produccionView():v==='finanzas'||v==='jefatura'?staffView(v):chatView());
   if(v==='chat'){const box=$('.chat-messages');if(box)box.scrollTop=box.scrollHeight;}
 }
 function barCliente(){const c=app.datos.cliente?.cliente;return `<div class="client-bar card"><strong>Cliente:</strong><select id="selectCliente" aria-label="Seleccionar cliente">${app.datos.clientes.map(x=>`<option value="${esc(x.id_cliente)}" ${x.id_cliente===app.clienteId?'selected':''}>${esc(x.razon_social)}</option>`).join('')}</select>${c?`<div class="credit">${Number(c.linea_credito)>0?badge('✓ Crédito aprobado','success'):badge('Sin crédito aprobado','warn')}<small>Línea: ${money(c.linea_credito)} &nbsp; | &nbsp; Plazo: ${c.plazo_credito_dias||0} días</small></div>`:''}</div>`;}
@@ -238,25 +176,18 @@ const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','
 function fechaLarga(iso){const p=String(iso||'').slice(0,10).split('-').map(Number);return p.length===3&&p[1]?`${p[2]} de ${MESES[p[1]-1]}`:'';}
 function selectorEscenario(){
   const normal=ES_CASO_PC3?'':' selected';
-  const pc3=ES_CASO_PC3&&!ES_CASO_PC4?' selected':'';const pc4=ES_CASO_PC4?' selected':'';
+  const pc3=ES_CASO_PC3?' selected':'';
   // Controles de quien presenta la demostración (no forman parte de lo que ve el cliente).
-  const acciones=`<span class="scenario-actions">${ES_CASO_PC4&&app.datos&&!pedidoActual()?'<button type="button" class="quick-btn" data-iniciar-pc4>▶ Iniciar caso PC4 · 360 cajas</button>':''}<button class="btn outline sm" type="button" data-nueva-simulacion title="Nueva sesión independiente con los mismos datos originales">↻ Nueva simulación</button></span>`;
-  return `<div class="scenario-nav" aria-label="Elegir modo de demostración"><span>Modo de demostración:</span><a class="scenario-link${normal}" href="/" ${!ES_CASO_PC3?'aria-current="page"':''}>Venta normal</a><a class="scenario-link${pc3}" href="/?escenario=pc3" ${ES_CASO_PC3&&!ES_CASO_PC4?'aria-current="page"':''}>Caso PC3 · 360 cajas</a><a class="scenario-link${pc4}" href="/?escenario=pc4" ${ES_CASO_PC4?'aria-current="page"':''}>Caso PC4 · 360 cajas</a>${acciones}</div>`;
+  const acciones=`<span class="scenario-actions"><button class="btn outline sm" type="button" data-nueva-simulacion title="Nueva sesión independiente con los mismos datos originales">↻ Nueva simulación</button></span>`;
+  return `<div class="scenario-nav" aria-label="Elegir modo de demostración"><span>Modo de demostración:</span><a class="scenario-link${normal}" href="/" ${!ES_CASO_PC3?'aria-current="page"':''}>Venta normal</a><a class="scenario-link${pc3}" href="/?escenario=pc3" ${ES_CASO_PC3?'aria-current="page"':''}>Caso PC3 · 360 cajas</a>${acciones}</div>`;
 }
-// En el caso PC4 el chat va a la izquierda y el seguimiento del pedido a la derecha.
 function chatView(){
-  const base=chatBase();
-  if(!ES_CASO_PC4)return base;
-  const estado=pedidoActual()&&app.recorrido?trackerCliente(app.recorrido,hUI):'';
-  return `<div class="rc-cliente">${base}${estado}</div>`;
-}
-function chatBase(){
   const mensajes=app.mensajes.length?app.mensajes:welcome();
   const q=quote();
   const qactions=sugerenciasDelMomento(q);
   return `${head('🤖','Atención Comercial con IA','Conversa, cotiza, negocia y gestiona pedidos.')}
-  ${barCliente()}${ES_CASO_PC4?'':panelCasoPC3()}
-  <section class="card chat-card" aria-label="Conversación"><div class="chat-messages" id="chatHistory">${mensajes.map(m=>`<div class="chat-row ${m.rol==='cliente'?'client':'agente'}">${m.rol==='cliente'?'':'<div class="avatar">🤖</div>'}<div class="bubble">${esc(m.texto)}<div class="msg-meta">${m.fecha?new Date(m.fecha).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit',timeZone:'America/Lima'}):''}</div></div></div>`).join('')}${ES_CASO_PC4&&app.recorrido?mensajeCambioEntrega(app.recorrido,hUI,nombresProducto(app.datos.productos)):''}</div></section>
+  ${barCliente()}${panelCasoPC3()}
+  <section class="card chat-card" aria-label="Conversación"><div class="chat-messages" id="chatHistory">${mensajes.map(m=>`<div class="chat-row ${m.rol==='cliente'?'client':'agente'}">${m.rol==='cliente'?'':'<div class="avatar">🤖</div>'}<div class="bubble">${esc(m.texto)}<div class="msg-meta">${m.fecha?new Date(m.fecha).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit',timeZone:'America/Lima'}):''}</div></div></div>`).join('')}</div></section>
   <div class="chat-actions">${qactions.map(([label,mensaje])=>`<button class="quick-btn" data-chat-suggest="${esc(mensaje)}">${esc(label)}</button>`).join('')}</div>
   <form id="chatForm" class="composer"><textarea id="chatMessage" placeholder="Escribe tu mensaje al Agente Comercial Gloria..." aria-label="Mensaje" rows="1" maxlength="1200" required></textarea><button title="Enviar" aria-label="Enviar mensaje" type="submit" ${app.busy?'disabled':''}>➤</button></form>
   <p class="compact-note">${app.ultimoMotor==='groq'?`✓ ${app.ultimoProveedor==='deepseek'?'DeepSeek':'Groq'} respondió · Operaciones validadas por el backend`:app.ultimoMotor==='respaldo_groq'?`⚠ La IA no respondió (${esc(app.diagnosticoGroq||'causa por revisar')}). Modo guiado activo; revisa Vercel → Logs → /api/chat.`:app.ultimoMotor==='reglas_contextuales'?'✓ Consulta resuelta con reglas ERP/CRM verificadas (sin consumir cuota de IA).':app.ultimoMotor==='reglas_sin_groq'?'Modo guiado: falta configurar la clave de IA.':app.datos.con_groq?'IA configurada · Envía un mensaje para verificar la conexión':'Modo guiado: envía un mensaje para verificar la conexión.'}</p>
@@ -310,8 +241,7 @@ function staffView(rol){const fin=rol==='finanzas',arr=app.staff[rol];return `${
   <div class="notice">${fin?'Finanzas puede aprobar una línea, ofrecer un monto menor o rechazarla. El cliente debe aceptar antes de que se active el crédito.':'Jefatura puede aprobar el porcentaje, ofrecer uno menor o rechazarlo; el descuento nunca se aplica sin aceptación del cliente.'}</div>
   <div class="toolbar" style="margin-top:13px">${button('Actualizar solicitudes',`data-actualizar-staff="${rol}"`,'secondary')}</div>
   <h2 class="section-title">Solicitudes recibidas</h2>
-  ${!arr.length?'<div class="card empty">No hay solicitudes cargadas o pendientes. Pulsa «Actualizar solicitudes» para revisar.</div>':arr.map(s=>renderSolicitud(s,rol)).join('')}
-  ${rol==='jefatura'&&app.recorrido?cambioEntregaJefatura(app.recorrido,hUI,nombresProducto(app.datos.productos)):''}`;}
+  ${!arr.length?'<div class="card empty">No hay solicitudes cargadas o pendientes. Pulsa «Actualizar solicitudes» para revisar.</div>':arr.map(s=>renderSolicitud(s,rol)).join('')}`;}
 function renderSolicitud(s,rol){const fin=rol==='finanzas';const pending=fin?s.estado==='PENDIENTE_FINANZAS':s.estado==='PENDIENTE_JEFATURA';return `<article class="card staff-card" data-staff-card="${esc(s.id_solicitud)}"><div class="staff-meta"><strong>${esc(s.razon_social)}</strong>${badge(s.estado,pending?'warn':s.estado==='OFERTADO'||s.estado==='ACEPTADA_CLIENTE'?'success':'neutral')}</div>
   <p>${fin?`Solicitó crédito: <strong>${money(s.monto_solicitado)}</strong> · ${s.plazo_solicitado} días. Línea actual: ${money(s.linea_credito)}.`:`Descuento solicitado: <strong>${s.solicitado_pct}%</strong> · ${esc(s.producto_nombre)} · ${s.cantidad} cajas. Margen mínimo: ${s.margen_minimo}%.`}</p>
   ${pending?`<div class="staff-actions">${fin?`<label class="field">Monto a ofrecer<input data-value="monto" type="number" step="0.01" min="1" value="${s.monto_solicitado}"/></label><label class="field">Plazo días<input data-value="plazo" type="number" min="1" max="120" value="${s.plazo_solicitado}"/></label>`:`<label class="field">% a ofrecer (máx. 12)<input data-value="pct" type="number" min="0" max="12" step="0.5" value="${s.solicitado_pct}"/></label>`}<label class="field comment">Observación<input data-value="comentario" maxlength="500" placeholder="Motivo / evidencia"/></label>${button('Aprobar',`data-staff-decision="APROBAR" data-id="${esc(s.id_solicitud)}" data-rol="${rol}"`,'primary')}${button('Ofrecer otro monto / %',`data-staff-decision="CONTRAOFERTAR" data-id="${esc(s.id_solicitud)}" data-rol="${rol}"`,'secondary')}${button('Rechazar',`data-staff-decision="RECHAZAR" data-id="${esc(s.id_solicitud)}" data-rol="${rol}"`,'danger')}</div>`:`<p><strong>Decisión:</strong> ${esc(s.estado)}${s.monto_ofrecido?' · '+money(s.monto_ofrecido):''}${s.ofrecido_pct!=null?' · '+s.ofrecido_pct+'%':''}${s.comentario?' · '+esc(s.comentario):''}</p>`}</article>`;}
@@ -368,11 +298,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el
   }
   if(el.dataset.close!==undefined)return cerrarModal();
   if(el.dataset.modo!==undefined)return setRol(el.dataset.modo);
-  if(el.dataset.doc!==undefined){const d=app.recorrido&&documento(el.dataset.doc,el.dataset.id,app.recorrido,app.datos.productos,hUI);if(!d)return toast('No se encontró el documento.',true);return modal(d.titulo,d.html,button('Imprimir / guardar PDF','data-imprimir','primary'));}
   if(el.dataset.imprimir!==undefined)return window.print();
-  if(el.dataset.toggleAgentes!==undefined)return $('#subAgentes')?.classList.toggle('abierto');
-  if(el.dataset.iniciarPc4!==undefined)return run(iniciarCasoPC4);
-  if(el.dataset.rec!==undefined)return run(async()=>{await accionRecorrido(el);if(app.view==='jefatura')await cargarStaff('jefatura');});
   if(el.dataset.top!==undefined)return elegirVista(el.dataset.top);
   if(el.dataset.view!==undefined)return elegirVista(el.dataset.view);
   if(el.dataset.actualizarStaff!==undefined)return cargarStaff(el.dataset.actualizarStaff);
