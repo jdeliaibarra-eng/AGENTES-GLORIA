@@ -1,0 +1,90 @@
+// Pantallas del Agente de Transporte (TMS). Solo dibuja HTML a partir del seguimiento que entrega /api/transporte.
+// Las reglas viven en el servidor (lib/transporte.js); aquí no se decide nada. «h» trae los ayudantes de app.js.
+const ESTADOS={PENDIENTE_PLANIFICAR:['Por planificar','warn'],PLANIFICADO:['Planificado','neutral'],EN_RUTA:['En ruta','warn'],EN_DESTINO:['En destino','warn'],
+  ENTREGADO:['Entregado','success'],ENTREGADO_CON_DIFERENCIA:['Entregado con diferencia','error']};
+const est=(h,k)=>{const [t,s]=ESTADOS[k]||[String(k).replaceAll('_',' '),'neutral'];return h.badge(t,s);};
+const nom=(n,id)=>n[id]||id;
+const tabla=(cab,filas)=>`<div class="table-wrap"><table class="data-table"><thead><tr>${cab.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table></div>`;
+const hora=iso=>{try{return new Date(iso).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'America/Lima'});}catch{return '';}};
+const PRIORIDAD={ALTA:'error',MEDIA:'warn',BAJA:'neutral'};
+const TITULO={SIN_VEHICULO:'Sin vehículo disponible',TEMPERATURA_FUERA_DE_RANGO:'Temperatura fuera de rango',RETRASO_EN_ENTREGA:'Llegada fuera de la ventana',DIFERENCIA_EN_ENTREGA:'Diferencia en la entrega'};
+const REQ={SECO:'Seco',REFRIGERADO:'Refrigerado (cadena de frío)'};
+
+export const sinPedidoTransporte=()=>`<div class="card empty">Aún no hay un pedido confirmado. Transporte recibe la carga que autoriza el almacén.</div>`;
+
+function alertas(s,h){
+  if(!s.alertas.length)return '';
+  return `<section class="card alm-bloque"><h2>Alertas del agente <small>evento · evidencia · prioridad · plazo · responsable</small></h2>${s.alertas.map(x=>`<article class="alm-faltante"><div class="alm-cab">${h.badge('Prioridad '+x.prioridad,PRIORIDAD[x.prioridad])} <b>${h.esc(TITULO[x.tipo]||x.tipo)}</b> <small>Plazo ${h.day(x.plazo)} · Responsable: ${h.esc(x.responsable)}</small></div>
+    <p>${h.esc(x.mensaje)}</p></article>`).join('')}<small class="alm-nota">El agente informa y propone. No promete fechas, no libera ni bloquea producto: decide la persona responsable.</small></section>`;
+}
+
+function porRecibir(s,h){
+  if(!s.cargas_sin_viaje.length)return '';
+  return `<section class="card alm-bloque"><h2>Carga autorizada por el almacén <small>WMS → TMS</small></h2>
+    ${tabla(['Carga','Cajas','Fecha'],s.cargas_sin_viaje.map(c=>`<tr><td>${h.esc(c.numero)}</td><td>${c.lineas.reduce((t,l)=>t+l.cajas,0)}</td><td>${h.day(c.fecha)}</td></tr>`))}
+    <div class="alm-acciones">${h.button('Planificar traslado de la carga',`data-tms="recibir_carga"`,'primary')}</div>
+    <small class="alm-nota">Transporte solo mueve lo que el almacén autorizó. Al planificar se separa lo refrigerado de lo seco.</small></section>`;
+}
+
+function accionesViaje(v,h,n){
+  const id=h.esc(v.id);
+  if(v.estado==='PENDIENTE_PLANIFICAR'){
+    const p=v.propuesta;
+    if(!p.vehiculo)return `<div class="notice error"><b>No hay vehículo ${v.requisito.toLowerCase()} con capacidad.</b> ${h.esc(p.descartados.join('; '))}.</div>`;
+    const opciones=[p.vehiculo,...p.alternativas].map(x=>`<option value="${h.esc(x.id_vehiculo)}">${h.esc(x.id_vehiculo)} · ${h.esc(x.placa)} · ${x.capacidad_cajas} cajas · ${h.esc(x.conductor)}</option>`).join('');
+    return `<div class="alm-conf"><label class="field"><span>Vehículo (propuesto: ${h.esc(p.vehiculo.id_vehiculo)}, ${h.esc(p.motivo)})</span><select data-tms-veh="${id}">${opciones}</select></label>
+      <label class="field"><span>Horario propuesto</span><input type="text" disabled value="Sale ${h.esc(p.hora_salida)} · llega ~${h.esc(p.hora_llegada_estimada)} · ventana ${h.esc(p.ventana)}"/></label></div>
+      <div class="alm-acciones">${h.button('Confirmar plan',`data-tms="confirmar_plan" data-viaje="${id}"`,'primary')}</div>`;
+  }
+  if(v.estado==='PLANIFICADO')return `<p class="alm-nota">${h.esc(v.id_vehiculo)} · ${h.esc(v.conductor)} · sale ${h.esc(v.hora_salida)} · ventana ${h.esc(v.ventana)}</p>
+    <div class="alm-acciones">${h.button('Confirmar despacho (sale del almacén)',`data-tms="confirmar_despacho" data-viaje="${id}"`,'primary')}</div>`;
+  if(v.estado==='EN_RUTA'){
+    const frio=v.requisito==='REFRIGERADO'?`<div class="alm-conf"><label class="field"><span>Lectura de temperatura (°C) · rango ${s0(v)}</span><input type="number" step="0.1" data-tms-temp="${id}"/></label>
+      <label class="field"><span>Hora de la lectura</span><input type="time" data-tms-horalec="${id}" value="${h.esc(v.hora_salida)}"/></label></div>
+      <div class="alm-acciones">${h.button('Registrar lectura',`data-tms="registrar_lectura" data-viaje="${id}"`,'secondary')}</div>`:'';
+    return `${frio}<div class="alm-conf"><label class="field"><span>Hora de llegada al cliente</span><input type="time" data-tms-hora="${id}" value="${h.esc(v.hora_llegada_estimada)}"/></label></div>
+      <div class="alm-acciones">${h.button('Registrar llegada',`data-tms="registrar_llegada" data-viaje="${id}"`,'primary')}</div>`;
+  }
+  if(v.estado==='EN_DESTINO')return `<div class="alm-conf"><label class="field"><span>Quién recibe</span><input type="text" maxlength="80" data-tms-receptor="${id}"/></label>
+      <label class="field"><span>Hora de entrega</span><input type="time" data-tms-horaent="${id}" value="${h.esc(v.hora_llegada_estimada)}"/></label>
+      ${v.lineas.map(l=>`<label class="field"><span>${h.esc(nom(n,l.id_producto))}: cajas recibidas (de ${l.cajas})</span><input type="number" min="0" max="${l.cajas}" value="${l.cajas}" data-tms-rec="${id}" data-prod="${h.esc(l.id_producto)}"/></label>`).join('')}
+      <label class="field"><span>Observación (obligatoria si hay diferencia)</span><input type="text" maxlength="300" data-tms-obs="${id}"/></label></div>
+    <div class="alm-acciones">${h.button('Confirmar entrega (constancia)',`data-tms="confirmar_entrega" data-viaje="${id}"`,'primary')}</div>`;
+  return '';
+}
+const s0=v=>'0 a 6 °C';
+
+function viajes(s,h,n){
+  if(!s.viajes.length)return '';
+  return `<section class="card alm-bloque"><h2>Viajes <small>un viaje por carga y por requisito de transporte</small></h2>${s.viajes.map(v=>`<article class="alm-faltante">
+    <div class="alm-cab"><b>${h.esc(v.numero)}</b> ${est(h,v.estado)} <small>${h.esc(REQ[v.requisito])} · ${v.cajas} cajas · promesa ${v.fecha_prometida?h.day(v.fecha_prometida):'—'}</small></div>
+    <p>${v.lineas.map(l=>`${h.esc(nom(n,l.id_producto))}: ${l.cajas} cajas (${l.lotes.map(t=>`${h.esc(t.id_lote)} · ${h.esc(t.id_ubicacion||'')}`).join(', ')})`).join('<br/>')}</p>
+    <p class="alm-nota">Destino: ${h.esc(v.destino?.cliente||'')} · ${h.esc(v.destino?.direccion||'')}${v.destino?.distrito?`, ${h.esc(v.destino.distrito)}`:''}</p>
+    ${v.lecturas.length?`<p class="alm-nota">Temperatura: ${v.lecturas.map(l=>`${h.esc(l.hora)} ${l.valor} °C ${l.estado==='FUERA_DE_RANGO'?'⚠':'✓'}`).join(' · ')}</p>`:''}
+    ${v.constancia?`<div class="notice ${v.constancia.completa?'success':'warn'}"><b>Constancia de entrega.</b> Recibió ${h.esc(v.constancia.receptor)} a las ${h.esc(v.constancia.hora)}: ${v.constancia.lineas.map(l=>`${h.esc(nom(n,l.id_producto))} ${l.recibidas}/${l.despachadas}`).join(', ')}.${v.constancia.observacion?` Observación: ${h.esc(v.constancia.observacion)}.`:''}</div>`:accionesViaje(v,h,n)}</article>`).join('')}</section>`;
+}
+
+function flota(s,h){
+  return `<section class="card alm-bloque"><h2>Flota</h2>${tabla(['Vehículo','Placa','Tipo','Capacidad','Conductor','Estado'],s.flota.map(v=>`<tr><td>${h.esc(v.id_vehiculo)}</td><td>${h.esc(v.placa)}</td><td>${h.esc(v.tipo)}</td><td>${v.capacidad_cajas}</td><td>${h.esc(v.conductor)}</td><td>${v.estado!=='DISPONIBLE'?h.badge(String(v.estado).toLowerCase(),'error'):v.ocupado?h.badge('en viaje','warn'):h.badge('disponible','success')}</td></tr>`))}
+    <small class="alm-nota">Flota, capacidades y horarios son supuestos propios del grupo (las PPT definen la capacidad del vehículo como regla del TMS, no sus valores).</small></section>`;
+}
+
+function indicador(s,h){
+  const i=s.indicador;
+  if(!i.compromisos)return '';
+  return `<section class="card alm-bloque"><h2>Nivel de servicio <small>entrega completa y a tiempo</small></h2>
+    <p>Contra la <b>promesa vigente</b>: ${i.cumplidos_promesa_vigente} de ${i.compromisos} · contra el <b>pedido original</b>: ${i.cumplidos_pedido_original} de ${i.compromisos}</p>
+    <small class="alm-nota">Cada viaje entregado es un compromiso. Se muestran ambas bases porque la teoría pide definir si se mide contra el pedido original o contra la promesa modificada.</small></section>`;
+}
+
+function bitacora(s,h){
+  return `<section class="card alm-bloque"><h2>Datos que viajan entre sistemas <small>bitácora inmutable · correlación = ID de pedido</small></h2>
+    ${s.eventos.length?tabla(['Hora','Evento','Origen → destino','Estado','Resultado'],s.eventos.map(e=>`<tr><td>${hora(e.creado_en)}</td><td><b>${h.esc(e.tipo)}</b></td><td>${h.esc(e.origen)} → ${h.esc(e.destino)}</td><td>${h.esc(String(e.estado).replaceAll('_',' '))}</td><td>${h.esc(e.resultado)}</td></tr>`)):'<p class="empty">Todavía no hay eventos de transporte.</p>'}</section>`;
+}
+
+export function vistaTransporte(s,h,n){
+  return `${h.head('🚚','Agente de Transporte','Planificar vehículo y horario, despachar, seguir el viaje y registrar la constancia de entrega.')}
+  <section class="card alm-estado"><div><b>Pedido ${h.esc(s.pedido.id_pedido.slice(0,8).toUpperCase())}</b> ${h.esc(s.pedido.cliente?.razon_social||'')} ${h.badge(String(s.pedido.estado).replaceAll('_',' '),s.pedido.estado==='ENTREGADO'?'success':'warn')}</div>
+    <div class="alm-siguiente"><span>Siguiente paso</span><strong>${h.esc(s.siguiente_paso)}</strong></div></section>
+  ${alertas(s,h)}${porRecibir(s,h)}${viajes(s,h,n)}${indicador(s,h)}${flota(s,h)}${bitacora(s,h)}`;
+}

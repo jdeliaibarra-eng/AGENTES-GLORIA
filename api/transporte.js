@@ -1,0 +1,49 @@
+import {enSimulacion,consulta} from '../lib/db.js';
+import {respuesta,errorJson,metodo,falla} from '../lib/http.js';
+import {conRepo} from '../lib/almacen-db.js';
+import {recibirCarga,confirmarPlan,confirmarDespacho,registrarLlegada,registrarLectura,confirmarEntrega,seguimientoTransporte} from '../lib/transporte.js';
+
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CODIGO=/^[A-Za-z0-9_-]{1,60}$/;
+const id=(v,nombre)=>{if(typeof v!=='string'||!UUID.test(v))falla(`${nombre} inválido.`);return v;};
+const codigo=(v,nombre)=>{if(typeof v!=='string'||!CODIGO.test(v))falla(`${nombre} inválido.`);return v;};
+// Solo se aceptan datos de negocio. El actor y el reloj los fija el servidor, no el navegador.
+const acciones={
+  recibir_carga:{args:x=>({id_pedido:id(x.id_pedido,'Pedido')}),run:recibirCarga},
+  confirmar_plan:{args:x=>({id_orden:id(x.id_orden,'Viaje'),id_vehiculo:codigo(x.id_vehiculo,'Vehículo')}),run:confirmarPlan},
+  confirmar_despacho:{args:x=>({id_orden:id(x.id_orden,'Viaje')}),run:confirmarDespacho},
+  registrar_llegada:{args:x=>({id_orden:id(x.id_orden,'Viaje'),hora:x.hora}),run:registrarLlegada},
+  registrar_lectura:{args:x=>({id_orden:id(x.id_orden,'Viaje'),temperatura:x.temperatura,hora:x.hora}),run:registrarLectura},
+  confirmar_entrega:{args:x=>({id_orden:id(x.id_orden,'Viaje'),receptor:x.receptor,hora:x.hora,observacion:x.observacion,
+    lineas:Array.isArray(x.lineas)?x.lineas.map(l=>({id_producto:codigo(l.id_producto,'Producto'),cajas:l.cajas})):undefined}),run:confirmarEntrega}
+};
+
+async function atender(req,res){
+  try{
+    metodo(req,['GET','POST']);
+    // Las tablas del almacén y del TMS se crean la primera vez que la simulación las usa (también en simulaciones ya abiertas).
+    await consulta('SELECT public.demo_almacen_configurar($1::uuid)',[req.headers['x-demo-session']]);
+    await consulta('SELECT public.demo_transporte_configurar($1::uuid)',[req.headers['x-demo-session']]);
+    if(req.method==='GET'){
+      const pedido=req.query?.id_pedido?id(req.query.id_pedido,'Pedido'):null;
+      return respuesta(res,200,{ok:true,...await conRepo(async repo=>({seguimiento:pedido?await seguimientoTransporte(repo,pedido):null}),{lectura:true})});
+    }
+    const accion=req.body?.accion;
+    if(!Object.hasOwn(acciones,accion))falla('Acción no reconocida.');
+    const a=acciones[accion],args=a.args(req.body||{});
+    const pedido=id(req.body?.id_pedido,'Pedido');
+    const out=await conRepo(async repo=>{
+      // El viaje debe pertenecer al pedido que se dice consultar.
+      if(args.id_orden){const v=await repo.viaje(args.id_orden);if(!v||v.id_pedido!==pedido)falla('El viaje no pertenece a este pedido.',404);}
+      const resultado=await a.run(repo,args);
+      return {resultado,seguimiento:await seguimientoTransporte(repo,pedido)};
+    });
+    respuesta(res,200,{ok:true,...out});
+  }catch(err){errorJson(res,err);}
+}
+
+export default async function handler(req,res){
+  try{
+    await enSimulacion(req,()=>atender(req,res));
+  }catch(err){errorJson(res,err);}
+}

@@ -1,0 +1,65 @@
+-- AGENTE DE TRANSPORTE (TMS): recibe la carga autorizada del WMS, planifica vehículo, secuencia y horario, confirma el despacho,
+-- sigue los hitos del viaje y registra la constancia de entrega. Teoría: GE703 S11 (TMS: capacidad del vehículo, secuencia y
+-- horarios de reparto, constancia de entrega; «el TMS recibe la carga autorizada y reporta los hitos del viaje»; una salida del
+-- almacén y una entrega son eventos distintos; el ID de pedido vincula los eventos entre sistemas).
+-- Ejecutar DESPUÉS de 01 a 06. Solo crea funciones en public: no toca tablas existentes ni simulaciones abiertas.
+-- Es seguro volver a ejecutarlo. Datos sintéticos (la flota y los horarios son supuestos propios, no de las PPT).
+-- Cada simulación crea estas tablas en SU esquema demo_<uuid> la primera vez que usa Transporte (idempotente).
+
+-- La bitácora de integración solo admite altas (S11: bitácora y trazabilidad).
+CREATE OR REPLACE FUNCTION public.transporte_solo_altas() RETURNS trigger LANGUAGE plpgsql AS $f$
+BEGIN
+  RAISE EXCEPTION 'La bitácora de transporte es de solo lectura: no se pueden modificar ni borrar eventos.';
+END $f$;
+
+CREATE OR REPLACE FUNCTION public.demo_transporte_configurar(p_id uuid)
+RETURNS void LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
+DECLARE
+  v_sc text;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('transporte-tms-' || p_id::text, 0));
+  SELECT esquema INTO v_sc FROM public.demo_sesiones WHERE id_sesion=p_id;
+  IF v_sc IS NULL OR v_sc <> 'demo_' || replace(p_id::text,'-','') THEN
+    RAISE EXCEPTION 'La sesión de demostración no está inicializada';
+  END IF;
+  -- Marcador de instalación completa: la última tabla creada. Si ya existe, no se reinicia nada de esta sesión.
+  IF to_regclass(format('%I.eventos_tms',v_sc)) IS NOT NULL THEN
+    RETURN;
+  END IF;
+
+  -- Flota (maestro). El tipo debe coincidir con el requisito de la carga: la leche fresca viaja en frío.
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.vehiculos (
+    id_vehiculo text PRIMARY KEY, placa text NOT NULL, tipo text NOT NULL CHECK (tipo IN ('SECO','REFRIGERADO')),
+    capacidad_cajas integer NOT NULL CHECK (capacidad_cajas>0), conductor text NOT NULL,
+    estado text NOT NULL DEFAULT 'DISPONIBLE' CHECK (estado IN ('DISPONIBLE','MANTENIMIENTO','AVERIADO')))$q$,v_sc);
+  EXECUTE format($q$INSERT INTO %I.vehiculos(id_vehiculo,placa,tipo,capacidad_cajas,conductor,estado) VALUES
+    ('VEH-01','ABC-101','SECO',400,'Conductor A','DISPONIBLE'),
+    ('VEH-02','ABC-102','SECO',150,'Conductor B','DISPONIBLE'),
+    ('VEH-03','FRI-201','REFRIGERADO',300,'Conductor C','DISPONIBLE'),
+    ('VEH-04','FRI-202','REFRIGERADO',80,'Conductor D','DISPONIBLE'),
+    ('VEH-05','ABC-105','SECO',600,'Conductor E','MANTENIMIENTO')
+    ON CONFLICT (id_vehiculo) DO NOTHING$q$,v_sc);
+
+  -- Orden de transporte (viaje): una por carga autorizada y requisito (seco / refrigerado). La clave evita crearla dos veces.
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.ordenes_transporte (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), numero text NOT NULL UNIQUE, id_pedido uuid NOT NULL, id_carga uuid NOT NULL,
+    requisito text NOT NULL CHECK (requisito IN ('SECO','REFRIGERADO')), clave text NOT NULL UNIQUE, version integer NOT NULL DEFAULT 1,
+    estado text NOT NULL, lineas jsonb NOT NULL, cajas integer NOT NULL, destino jsonb, fecha_prometida date, fecha_vigente date,
+    id_vehiculo text, conductor text, ventana text, hora_salida text, hora_llegada_estimada text,
+    fecha date NOT NULL, creado_en timestamptz NOT NULL DEFAULT clock_timestamp(), actualizado_en timestamptz NOT NULL DEFAULT clock_timestamp())$q$,v_sc);
+
+  -- Constancia de entrega: receptor, cantidad recibida, observación y resultado frente a la promesa (entrega completa y a tiempo).
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.constancias_entrega (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_orden uuid NOT NULL UNIQUE, id_pedido uuid NOT NULL, receptor text NOT NULL,
+    lineas jsonb NOT NULL, observacion text, hora text, fecha date NOT NULL, completa boolean NOT NULL, a_tiempo boolean NOT NULL,
+    cumple_promesa_vigente boolean NOT NULL, cumple_pedido_original boolean NOT NULL, registrada_por text NOT NULL,
+    creado_en timestamptz NOT NULL DEFAULT clock_timestamp())$q$,v_sc);
+
+  -- Bitácora de integración inmutable: identificador, origen, destino, tipo, versión, estado, correlación (= ID de pedido), resultado y fecha.
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.eventos_tms (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid, id_orden uuid, tipo text NOT NULL,
+    origen text NOT NULL, destino text NOT NULL, version integer NOT NULL DEFAULT 1, estado text NOT NULL,
+    resultado text NOT NULL, actor text NOT NULL, detalle jsonb, clave text UNIQUE, fecha_sim date NOT NULL,
+    creado_en timestamptz NOT NULL DEFAULT clock_timestamp())$q$,v_sc);
+  EXECUTE format('CREATE TRIGGER eventos_tms_solo_altas BEFORE UPDATE OR DELETE ON %I.eventos_tms FOR EACH ROW EXECUTE FUNCTION public.transporte_solo_altas()',v_sc);
+END $$;

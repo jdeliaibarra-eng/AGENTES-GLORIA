@@ -6,7 +6,7 @@
   "description": "Prototipo académico del agente comercial B2B de Gloria: ERP/CRM simulados, Groq, Vercel y Supabase PostgreSQL.",
   "scripts": {
     "test": "node --test --import ./tests/entorno.mjs tests/*.test.js",
-    "check": "node --check public/app.js && node --check api/chat.js && node --check api/action.js && node --check api/gestion.js && node --check lib/service.js && node --check api/almacen.js && node --check lib/almacen.js && node --check lib/almacen-db.js && node --check public/almacen-ui.js",
+    "check": "node --check public/app.js && node --check api/chat.js && node --check api/action.js && node --check api/gestion.js && node --check lib/service.js && node --check api/almacen.js && node --check lib/almacen.js && node --check lib/almacen-db.js && node --check public/almacen-ui.js && node --check api/transporte.js && node --check lib/transporte.js && node --check public/transporte-ui.js",
     "dev": "npx vercel dev"
   },
   "engines": {

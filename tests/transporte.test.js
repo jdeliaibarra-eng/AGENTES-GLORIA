@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {crearRepo,lote,UBICACIONES} from './repo_almacen.mjs';
+import {generarOrden,confirmarPreparacion,seguimientoAlmacen} from '../lib/almacen.js';
+import {recibirCarga,confirmarPlan,confirmarDespacho,registrarLlegada,registrarLectura,confirmarEntrega,seguimientoTransporte,proponerPlan,gruposDeCarga,fechaPrometidaDe,RANGO_TEMPERATURA} from '../lib/transporte.js';
+
+const HOY='2026-12-11';
+const sumar=xs=>xs.reduce((t,x)=>t+x,0);
+// Pedido de 100 cajas listo para transporte: preparado y con la carga autorizada.
+async function preparado({cajas=100,fresco=0}={}){
+  const lotes=[lote('LOT-A','PRD-001',cajas+20)];
+  const lineas=[{id_producto:'PRD-001',cajas}],entregas=[{id_producto:'PRD-001',cajas,fecha:'2026-12-11',origen:'STOCK'}];
+  if(fresco){lotes.push(lote('LOT-F','PRD-002',fresco+10,{almacen:'ALM-FRIO',ubic:'F-01'}));lineas.push({id_producto:'PRD-002',cajas:fresco});entregas.push({id_producto:'PRD-002',cajas:fresco,fecha:'2026-12-11',origen:'STOCK'});}
+  const {repo,pedido}=crearRepo({lineas,entregas,lotes,ubicaciones:UBICACIONES});
+  repo.reservar('LOT-A',cajas);if(fresco)repo.reservar('LOT-F',fresco);
+  const {orden}=await generarOrden(repo,{id_pedido:pedido.id_pedido,fecha:HOY});
+  await confirmarPreparacion(repo,{id_orden:orden.id,lineas:orden.lineas.map(l=>({id_producto:l.id_producto,cajas:l.a_preparar})),fecha:HOY});
+  return {repo,id:pedido.id_pedido};
+}
+async function planificado(o={}){
+  const c=await preparado(o);
+  const {viajes}=await recibirCarga(c.repo,{id_pedido:c.id,fecha:HOY});
+  return {...c,viajes};
+}
+
+test('La carga autorizada genera un viaje por requisito y es idempotente',async()=>{
+  const {repo,id}=await preparado({cajas:100,fresco:50});
+  const r=await recibirCarga(repo,{id_pedido:id,fecha:HOY});
+  assert.deepEqual(r.viajes.map(v=>[v.requisito,v.cajas,v.estado]),[['REFRIGERADO',50,'PENDIENTE_PLANIFICAR'],['SECO',100,'PENDIENTE_PLANIFICAR']]); // lo frío no viaja con lo seco
+  const otra=await recibirCarga(repo,{id_pedido:id,fecha:HOY});
+  assert.equal(otra.ya_existia,true);assert.equal(repo.T.ordenes_transporte.length,2);
+  const ev=repo.T.eventos_tms.find(e=>e.tipo==='SOLICITAR_TRASLADO');
+  assert.deepEqual([ev.origen,ev.destino,ev.id_pedido],['WMS','TMS',id]);
+});
+
+test('Sin carga autorizada no hay traslado que planificar',async()=>{
+  const lotes=[lote('LOT-A','PRD-001',120)];
+  const {repo,pedido}=crearRepo({lineas:[{id_producto:'PRD-001',cajas:100}],entregas:[{id_producto:'PRD-001',cajas:100,fecha:HOY,origen:'STOCK'}],lotes,ubicaciones:UBICACIONES});
+  await assert.rejects(()=>recibirCarga(repo,{id_pedido:pedido.id_pedido,fecha:HOY}),/carga autorizada/);
+});
+
+test('El vehículo propuesto es el que mejor se ajusta, descarta no disponibles y los de poca capacidad',async()=>{
+  const {repo,viajes}=await planificado({cajas:100});
+  const plan=proponerPlan({viaje:viajes[0],flota:await repo.flota(),viajesActivos:[]});
+  assert.equal(plan.vehiculo.id_vehiculo,'VEH-02');
+  assert.ok(plan.descartados.some(d=>/VEH-05.*mantenimiento/.test(d)));
+  const grande=proponerPlan({viaje:{...viajes[0],cajas:300},flota:await repo.flota(),viajesActivos:[]});
+  assert.equal(grande.vehiculo.id_vehiculo,'VEH-01');
+  assert.ok(grande.descartados.some(d=>/VEH-02.*capacidad/.test(d)));
+});
+
+test('Planificar valida tipo, estado, capacidad y ocupación del vehículo',async()=>{
+  const {repo,viajes}=await planificado({cajas:100,fresco:50});
+  const frio=viajes.find(v=>v.requisito==='REFRIGERADO'),seco=viajes.find(v=>v.requisito==='SECO');
+  await assert.rejects(()=>confirmarPlan(repo,{id_orden:seco.id,id_vehiculo:'VEH-03',fecha:HOY}),/requiere seco/);
+  await assert.rejects(()=>confirmarPlan(repo,{id_orden:frio.id,id_vehiculo:'VEH-01',fecha:HOY}),/requiere refrigerado/);
+  await assert.rejects(()=>confirmarPlan(repo,{id_orden:seco.id,id_vehiculo:'VEH-05',fecha:HOY}),/mantenimiento/);
+  await assert.rejects(()=>confirmarPlan(repo,{id_orden:seco.id,id_vehiculo:'NOEXISTE',fecha:HOY}),/no encontrado/);
+  const ok=await confirmarPlan(repo,{id_orden:seco.id,id_vehiculo:'VEH-02',fecha:HOY});
+  assert.equal(ok.viaje.estado,'PLANIFICADO');assert.equal(ok.viaje.ventana,'08:00-12:00');
+  await assert.rejects(()=>confirmarPlan(repo,{id_orden:seco.id,id_vehiculo:'VEH-02',fecha:HOY}),/ya está planificado/);
+});
+
+test('Un vehículo no puede atender dos viajes a la vez ni cargar más de su capacidad',async()=>{
+  const a=await planificado({cajas:100});
+  await confirmarPlan(a.repo,{id_orden:a.viajes[0].id,id_vehiculo:'VEH-02',fecha:HOY});
+  // un segundo viaje seco en el mismo repositorio
+  const v2=await a.repo.insertar('ordenes_transporte',{...a.viajes[0],id:undefined,numero:'VIA-X',clave:'otra',estado:'PENDIENTE_PLANIFICAR',id_vehiculo:null});
+  await assert.rejects(()=>confirmarPlan(a.repo,{id_orden:v2.id,id_vehiculo:'VEH-02',fecha:HOY}),/ya está asignado/);
+  const b=await planificado({cajas:200});
+  await assert.rejects(()=>confirmarPlan(b.repo,{id_orden:b.viajes[0].id,id_vehiculo:'VEH-02',fecha:HOY}),/carga 150/);
+});
+
+test('Despacho: exige plan, descuenta stock físico y reserva a la vez, y el pedido pasa a DESPACHADO',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100});
+  await assert.rejects(()=>confirmarDespacho(repo,{id_orden:viajes[0].id,fecha:HOY}),/Planifica primero/);
+  await confirmarPlan(repo,{id_orden:viajes[0].id,id_vehiculo:'VEH-02',fecha:HOY});
+  const antes=repo.lotes.find(l=>l.id_lote==='LOT-A').cajas;
+  const r=await confirmarDespacho(repo,{id_orden:viajes[0].id,fecha:HOY});
+  assert.equal(r.viaje.estado,'EN_RUTA');
+  assert.equal(repo.lotes.find(l=>l.id_lote==='LOT-A').cajas,antes-100);
+  assert.equal(sumar(repo.reservasRaw.map(x=>x.cajas)),0);
+  assert.equal(repo.estado(),'DESPACHADO');
+  const s=await seguimientoAlmacen(repo,id,{fecha:HOY});
+  assert.equal(s.pedido.estado,'DESPACHADO');
+  assert.equal(repo.T.cargas_autorizadas[0].estado,'DESPACHADA');
+  await assert.rejects(()=>confirmarDespacho(repo,{id_orden:viajes[0].id,fecha:HOY}),/ya está en ruta/);
+  assert.equal(repo.T.eventos_tms.filter(e=>e.tipo==='DESPACHO_CONFIRMADO').length,1);
+});
+
+test('Despacho no sale si el lote dejó de estar liberado o vigente',async()=>{
+  const {repo,viajes}=await planificado({cajas:100});
+  await confirmarPlan(repo,{id_orden:viajes[0].id,id_vehiculo:'VEH-02',fecha:HOY});
+  repo.lotes.find(l=>l.id_lote==='LOT-A').calidad='BLOQUEADO';
+  await assert.rejects(()=>confirmarDespacho(repo,{id_orden:viajes[0].id,fecha:HOY}),/no está liberado/);
+  assert.equal(repo.T.ordenes_transporte[0].estado,'PLANIFICADO');
+  assert.equal(repo.lotes.find(l=>l.id_lote==='LOT-A').cajas,120); // nada salió
+});
+
+test('Llegada y entrega completa y a tiempo: constancia, pedido ENTREGADO e indicador',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100});
+  const v=viajes[0];
+  await confirmarPlan(repo,{id_orden:v.id,id_vehiculo:'VEH-02',fecha:HOY});
+  await assert.rejects(()=>registrarLlegada(repo,{id_orden:v.id,hora:'09:00',fecha:HOY}),/en ruta/);
+  await confirmarDespacho(repo,{id_orden:v.id,fecha:HOY});
+  await assert.rejects(()=>confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:100}],hora:'09:30',fecha:HOY}),/llegada/);
+  await assert.rejects(()=>registrarLlegada(repo,{id_orden:v.id,hora:'9:00',fecha:HOY}),/HH:MM/);
+  await registrarLlegada(repo,{id_orden:v.id,hora:'09:10',fecha:HOY});
+  await assert.rejects(()=>confirmarEntrega(repo,{id_orden:v.id,receptor:'  ',lineas:[{id_producto:'PRD-001',cajas:100}],hora:'09:30',fecha:HOY}),/receptor/);
+  await assert.rejects(()=>confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:101}],hora:'09:30',fecha:HOY}),/entre 0 y 100/);
+  const r=await confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana Ruiz',lineas:[{id_producto:'PRD-001',cajas:100}],hora:'09:30',fecha:HOY});
+  assert.equal(r.completa,true);assert.equal(r.constancia.cumple_promesa_vigente,true);
+  assert.equal(repo.estado(),'ENTREGADO');
+  assert.equal(repo.T.ordenes_transporte[0].estado,'ENTREGADO');
+  assert.equal(repo.T.cargas_autorizadas[0].estado,'ENTREGADA');
+  const s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  assert.deepEqual(s.indicador,{compromisos:1,cumplidos_promesa_vigente:1,cumplidos_pedido_original:1});
+  assert.match(s.siguiente_paso,/entregado completo/i);
+  await assert.rejects(()=>confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:100}],hora:'09:30',fecha:HOY}),/ya está entregado/);
+  // la cadena de eventos comparte el ID de pedido
+  assert.ok(repo.T.eventos_tms.every(e=>e.id_pedido===id));
+  assert.deepEqual(repo.T.eventos_tms.map(e=>e.tipo),['SOLICITAR_TRASLADO','PLANIFICAR_TRASLADO','DESPACHO_CONFIRMADO','HITO_VIAJE','ENTREGA_CONFIRMADA']);
+});
+
+test('Entrega fuera de la promesa: no cumple el indicador, aunque esté completa',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100});
+  const v=viajes[0],tarde='2026-12-12';
+  await confirmarPlan(repo,{id_orden:v.id,id_vehiculo:'VEH-02',fecha:HOY});
+  await confirmarDespacho(repo,{id_orden:v.id,fecha:HOY});
+  await registrarLlegada(repo,{id_orden:v.id,hora:'09:10',fecha:tarde});
+  const r=await confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:100}],hora:'09:30',fecha:tarde});
+  assert.equal(r.constancia.completa,true);assert.equal(r.constancia.a_tiempo,false);assert.equal(r.constancia.cumple_promesa_vigente,false);
+  const s=await seguimientoTransporte(repo,id,{fecha:tarde});
+  assert.equal(s.indicador.cumplidos_promesa_vigente,0);
+});
+
+test('Entrega con diferencia: exige observación, queda ENTREGADO_PARCIAL y alerta a Comercial',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100});
+  const v=viajes[0];
+  await confirmarPlan(repo,{id_orden:v.id,id_vehiculo:'VEH-02',fecha:HOY});
+  await confirmarDespacho(repo,{id_orden:v.id,fecha:HOY});
+  await registrarLlegada(repo,{id_orden:v.id,hora:'09:10',fecha:HOY});
+  await assert.rejects(()=>confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:95}],hora:'09:30',fecha:HOY}),/observación/);
+  const r=await confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:95}],observacion:'5 cajas golpeadas',hora:'09:30',fecha:HOY});
+  assert.equal(r.completa,false);assert.equal(r.constancia.cumple_promesa_vigente,false);
+  assert.equal(repo.estado(),'ENTREGADO_PARCIAL');
+  assert.equal(repo.T.ordenes_transporte[0].estado,'ENTREGADO_CON_DIFERENCIA');
+  const s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const a=s.alertas.find(x=>x.tipo==='DIFERENCIA_EN_ENTREGA');
+  assert.ok(a);assert.equal(a.prioridad,'ALTA');assert.match(a.responsable,/Jefatura Comercial/);
+});
+
+test('Cadena de frío: lectura dentro y fuera de rango; fuera de rango alerta a Calidad sin decidir por ella',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100,fresco:50});
+  const frio=viajes.find(v=>v.requisito==='REFRIGERADO'),seco=viajes.find(v=>v.requisito==='SECO');
+  await confirmarPlan(repo,{id_orden:frio.id,id_vehiculo:'VEH-04',fecha:HOY});
+  await assert.rejects(()=>registrarLectura(repo,{id_orden:frio.id,temperatura:4,hora:'07:00',fecha:HOY}),/en ruta/);
+  await confirmarDespacho(repo,{id_orden:frio.id,fecha:HOY});
+  await assert.rejects(()=>registrarLectura(repo,{id_orden:seco.id,temperatura:4,hora:'07:00',fecha:HOY}),/refrigerados/);
+  await assert.rejects(()=>registrarLectura(repo,{id_orden:frio.id,temperatura:'',hora:'07:00',fecha:HOY}),/temperatura/);
+  await assert.rejects(()=>registrarLectura(repo,{id_orden:frio.id,temperatura:99,hora:'07:00',fecha:HOY}),/temperatura/);
+  const a=await registrarLectura(repo,{id_orden:frio.id,temperatura:4,hora:'07:00',fecha:HOY});
+  assert.equal(a.fuera_de_rango,false);
+  let s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  assert.ok(!s.alertas.some(x=>x.tipo==='TEMPERATURA_FUERA_DE_RANGO'));
+  const b=await registrarLectura(repo,{id_orden:frio.id,temperatura:RANGO_TEMPERATURA.max+3,hora:'07:30',fecha:HOY});
+  assert.equal(b.fuera_de_rango,true);
+  s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const al=s.alertas.find(x=>x.tipo==='TEMPERATURA_FUERA_DE_RANGO');
+  assert.ok(al);assert.match(al.responsable,/Calidad/);assert.equal(al.prioridad,'ALTA');
+  assert.equal(repo.T.eventos_tms.filter(e=>e.tipo==='LECTURA_TEMPERATURA').at(-1).detalle.unidad,'°C'); // dato con unidad, momento y contexto
+  assert.equal(repo.lotes.find(l=>l.id_lote==='LOT-F').calidad,'LIBERADO'); // el agente no bloquea el lote
+});
+
+test('Llegada fuera de la ventana genera alerta de retraso (informa, no cambia la promesa)',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100});
+  const v=viajes[0];
+  await confirmarPlan(repo,{id_orden:v.id,id_vehiculo:'VEH-02',fecha:HOY});
+  await confirmarDespacho(repo,{id_orden:v.id,fecha:HOY});
+  await registrarLlegada(repo,{id_orden:v.id,hora:'13:15',fecha:HOY});
+  const s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const al=s.alertas.find(x=>x.tipo==='RETRASO_EN_ENTREGA');
+  assert.ok(al);assert.equal(al.evidencia.retraso_min,75);
+  assert.equal(s.pedido.estado,'DESPACHADO');
+});
+
+test('Sin vehículo con capacidad: alerta al jefe de transporte, sin prometer fecha',async()=>{
+  const {repo,id}=await planificado({cajas:500});
+  const s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const al=s.alertas.find(x=>x.tipo==='SIN_VEHICULO');
+  assert.ok(al);assert.match(al.responsable,/Jefe de transporte/);
+  assert.equal(s.viajes[0].propuesta.vehiculo,null);
+});
+
+test('La carga se parte por almacén y la fecha prometida sigue a la entrega del pedido',async()=>{
+  const {repo,id}=await preparado({cajas:100,fresco:50});
+  const ctx=await repo.datos(id);
+  const g=gruposDeCarga(ctx.cargas[0],await repo.inventario());
+  assert.deepEqual([...g.keys()],['REFRIGERADO','SECO']);
+  const ped=await repo.pedido(id);
+  assert.equal(fechaPrometidaDe(ped,ctx.cargas,ctx.cargas[0],g.get('SECO')),'2026-12-11');
+});
+
+test('Entrega parcial en dos cajas: el saldo entregado se reparte en lotes y el pedido no queda ENTREGADO',async()=>{
+  const lotes=[lote('LOT-A','PRD-001',60),lote('LOT-B','PRD-001',60,{vence:'2027-07-01'})];
+  const {repo,pedido}=crearRepo({lineas:[{id_producto:'PRD-001',cajas:100}],entregas:[{id_producto:'PRD-001',cajas:100,fecha:HOY,origen:'STOCK'}],lotes,ubicaciones:UBICACIONES});
+  repo.reservar('LOT-A',60);repo.reservar('LOT-B',40);
+  const {orden}=await generarOrden(repo,{id_pedido:pedido.id_pedido,fecha:HOY});
+  await confirmarPreparacion(repo,{id_orden:orden.id,lineas:orden.lineas.map(l=>({id_producto:l.id_producto,cajas:l.a_preparar})),fecha:HOY});
+  const {viajes}=await recibirCarga(repo,{id_pedido:pedido.id_pedido,fecha:HOY});
+  await confirmarPlan(repo,{id_orden:viajes[0].id,id_vehiculo:'VEH-01',fecha:HOY});
+  await confirmarDespacho(repo,{id_orden:viajes[0].id,fecha:HOY});
+  assert.equal(repo.lotes.find(l=>l.id_lote==='LOT-A').cajas,0);
+  assert.equal(repo.lotes.find(l=>l.id_lote==='LOT-B').cajas,20);
+  await registrarLlegada(repo,{id_orden:viajes[0].id,hora:'09:00',fecha:HOY});
+  await confirmarEntrega(repo,{id_orden:viajes[0].id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:70}],observacion:'30 rechazadas',hora:'09:20',fecha:HOY});
+  const c=repo.T.cargas_autorizadas[0].lineas[0].lotes;
+  assert.equal(sumar(c.map(t=>t.entregadas||0)),70);
+  assert.equal(repo.estado(),'ENTREGADO_PARCIAL');
+});

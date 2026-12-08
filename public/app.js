@@ -1,6 +1,7 @@
 const $ = (sel,root=document) => root.querySelector(sel);
 const $$ = (sel,root=document) => [...root.querySelectorAll(sel)];
 import {sinPedidoAlmacen,vistaAlmacen,faltanteJefatura,faltanteCliente} from './almacen-ui.js?v=almacen';
+import {sinPedidoTransporte,vistaTransporte} from './transporte-ui.js?v=tms';
 const ESCENARIO=new URLSearchParams(location.search).get('escenario');
 
 const ES_CASO_PC3=ESCENARIO==='pc3';
@@ -85,6 +86,46 @@ function almacenView(){
   if(!app.almacen?.seguimiento)return head(...t)+'<div class="loader"><div class="spin"></div><p>Cargando el almacén...</p></div>';
   return vistaAlmacen(app.almacen.seguimiento,app.almacen.inventario,hUI,nombresProducto(app.datos.productos));
 }
+const necesitaTransporte=()=>!!pedidoActual()&&app.view==='transporte';
+async function cargarTransporte(){
+  const p=pedidoActual();
+  if(!p||!necesitaTransporte()){app.transporte=null;app.transporteError=null;return;}
+  try{app.transporte=await api('/api/transporte?id_pedido='+encodeURIComponent(p.id_pedido));app.transporteError=null;}
+  catch(err){app.transporte=null;app.transporteError=err.message;}
+}
+function transporteView(){
+  const t=['🚚','Agente de Transporte','Planificar, despachar, seguir el viaje y entregar.'];
+  if(!pedidoActual())return head(...t)+sinPedidoTransporte();
+  if(app.transporteError)return head(...t)+`<div class="notice error"><strong>No se pudo cargar transporte.</strong> ${esc(app.transporteError)}<br/><small>Si es la primera vez, comprueba que ejecutaste <code>sql/07_transporte_tms.sql</code> en Supabase.</small></div>`;
+  if(!app.transporte?.seguimiento)return head(...t)+'<div class="loader"><div class="spin"></div><p>Cargando transporte...</p></div>';
+  return vistaTransporte(app.transporte.seguimiento,hUI,nombresProducto(app.datos.productos));
+}
+const MENSAJES_TMS={
+  recibir_carga:r=>r.ya_existia?'La carga ya estaba recibida.':`${r.viajes.length} viaje(s) por planificar.`,
+  confirmar_plan:r=>`Viaje ${r.viaje.numero} planificado en ${r.viaje.id_vehiculo}.`,
+  confirmar_despacho:r=>`Viaje ${r.viaje.numero} salió del almacén: stock actualizado.`,
+  registrar_llegada:r=>r.retraso?'Llegada registrada fuera de la ventana: se emitió una alerta.':'Llegada registrada dentro de la ventana.',
+  registrar_lectura:r=>r.fuera_de_rango?'Temperatura fuera de rango: se alertó a Calidad.':'Lectura de temperatura dentro del rango.',
+  confirmar_entrega:r=>r.completa?'Entrega completa: constancia registrada.':'Entrega con diferencia: constancia registrada y alerta a Comercial.'
+};
+async function accionTransporte(el){
+  const p=pedidoActual();if(!p)return toast('Primero confirma un pedido.',true);
+  const accion=el.dataset.tms,v=el.dataset.viaje,$v=s=>$(s)?.value||'';
+  const mapa={
+    recibir_carga:{},
+    confirmar_plan:{id_orden:v,id_vehiculo:$v(`[data-tms-veh="${v}"]`)},
+    confirmar_despacho:{id_orden:v},
+    registrar_llegada:{id_orden:v,hora:$v(`[data-tms-hora="${v}"]`)},
+    registrar_lectura:{id_orden:v,temperatura:$v(`[data-tms-temp="${v}"]`),hora:$v(`[data-tms-horalec="${v}"]`)},
+    confirmar_entrega:{id_orden:v,receptor:$v(`[data-tms-receptor="${v}"]`),hora:$v(`[data-tms-horaent="${v}"]`),observacion:$v(`[data-tms-obs="${v}"]`),
+      lineas:$$('[data-tms-rec]').filter(i=>i.dataset.tmsRec===v).map(i=>({id_producto:i.dataset.prod,cajas:i.value===''?NaN:Number(i.value)}))}
+  };
+  if(!Object.hasOwn(mapa,accion))return;
+  const d=await api('/api/transporte',{method:'POST',body:{accion,id_pedido:p.id_pedido,...mapa[accion]}});
+  app.transporte={seguimiento:d.seguimiento};app.transporteError=null;
+  toast(MENSAJES_TMS[accion](d.resultado));
+  await cargar({silencioso:true});
+}
 const MENSAJES_ALM={
   generar_orden:r=>r.ya_existia?'La orden ya estaba registrada.':`Orden ${r.orden.numero} enviada al WMS.`,
   recibir_produccion:r=>r.ya_procesado?'Esa recepción ya estaba registrada.':`Producción recibida en el lote ${r.lote}; queda en inspección.${r.diferencia?` Diferencia de ${r.diferencia} cajas: se escaló a Control de existencias.`:''}`,
@@ -128,6 +169,7 @@ async function cargar({silencioso=false}={}){
     }
     if(!app.cotizacionId && d.cotizacion?.id_cotizacion)app.cotizacionId=d.cotizacion.id_cotizacion;
     if(necesitaAlmacen())await cargarAlmacen();
+    if(necesitaTransporte())await cargarTransporte();
     if(!d.cliente && d.clientes.length)app.clienteId=d.clientes[0].id_cliente;
     render();
   }catch(err){
@@ -153,12 +195,13 @@ async function elegirVista(view){
   app.view=view;render();
   if(['finanzas','jefatura'].includes(view))cargarStaff(view);
   if(necesitaAlmacen()){await cargarAlmacen();render();}
+  if(necesitaTransporte()){await cargarTransporte();render();}
 }
 function cambiarCliente(id){app.clienteId=id;app.cotizacionId=null;app.conversacionId=null;app.mensajes=[];app.view=vistaInicial();cargar();}
 function menu(){
   aplicarRol();
   $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===app.view));
-  const topActual=['almacen','finanzas','jefatura'].includes(app.view)?app.view:'chat';
+  const topActual=['almacen','transporte','finanzas','jefatura'].includes(app.view)?app.view:'chat';
   $$('[data-top]').forEach(b=>b.classList.toggle('selected',b.dataset.top===topActual));
   const corte=ES_CASO_PC3&&app.datos?.escenario_pc3?.fecha_corte;
   // En el caso PC3 la pantalla muestra la fecha SIMULADA (la del caso), no la real, para que todo sea coherente.
@@ -166,7 +209,7 @@ function menu(){
 }
 function render(){menu();if(!app.datos)return;
   const v=app.view;
-  $('#workspace').innerHTML=selectorEscenario()+(v==='chat'?chatView():v==='clientes'?clientesView():v==='productos'?productosView():v==='cotizaciones'?cotizacionesView():v==='pedidos'?pedidosView():v==='stock'?stockView():v==='produccion'?produccionView():v==='almacen'?almacenView():v==='finanzas'||v==='jefatura'?staffView(v):chatView());
+  $('#workspace').innerHTML=selectorEscenario()+(v==='chat'?chatView():v==='clientes'?clientesView():v==='productos'?productosView():v==='cotizaciones'?cotizacionesView():v==='pedidos'?pedidosView():v==='stock'?stockView():v==='produccion'?produccionView():v==='almacen'?almacenView():v==='transporte'?transporteView():v==='finanzas'||v==='jefatura'?staffView(v):chatView());
   if(v==='chat'){const box=$('.chat-messages');if(box)box.scrollTop=box.scrollHeight;}
 }
 function barCliente(){const c=app.datos.cliente?.cliente;return `<div class="client-bar card"><strong>Cliente:</strong><select id="selectCliente" aria-label="Seleccionar cliente">${app.datos.clientes.map(x=>`<option value="${esc(x.id_cliente)}" ${x.id_cliente===app.clienteId?'selected':''}>${esc(x.razon_social)}</option>`).join('')}</select>${c?`<div class="credit">${Number(c.linea_credito)>0?badge('✓ Crédito aprobado','success'):badge('Sin crédito aprobado','warn')}<small>Línea: ${money(c.linea_credito)} &nbsp; | &nbsp; Plazo: ${c.plazo_credito_dias||0} días</small></div>`:''}</div>`;}
@@ -354,6 +397,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el
   if(el.dataset.modo!==undefined)return setRol(el.dataset.modo);
   if(el.dataset.imprimir!==undefined)return window.print();
   if(el.dataset.alm!==undefined)return run(()=>accionAlmacen(el));
+  if(el.dataset.tms!==undefined)return run(()=>accionTransporte(el));
   if(el.dataset.top!==undefined)return elegirVista(el.dataset.top);
   if(el.dataset.view!==undefined)return elegirVista(el.dataset.view);
   if(el.dataset.actualizarStaff!==undefined)return cargarStaff(el.dataset.actualizarStaff);
