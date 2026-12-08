@@ -11,7 +11,7 @@ export const FLOTA=[
   {id_vehiculo:'VEH-04',placa:'FRI-202',tipo:'REFRIGERADO',capacidad_cajas:80,conductor:'Conductor D',estado:'DISPONIBLE'},
   {id_vehiculo:'VEH-05',placa:'ABC-105',tipo:'SECO',capacidad_cajas:600,conductor:'Conductor E',estado:'MANTENIMIENTO'}];
 export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],estado='REGISTRADO',flota:flotaInicial=FLOTA}={}){
-  const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[]};
+  const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[],reprogramaciones:[]};
   const flota=clon(flotaInicial);
   const pedido={id_pedido:uid(),id_cliente:'CLI-1',estado,entregas:entregas||[],lineas:lineas||[],cliente:{razon_social:'La Alameda',direccion:'Av. Prueba 123',distrito:'Comas'}};
   const reservas=[];
@@ -59,6 +59,8 @@ export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],est
     async viajesActivos(){return clon(T.ordenes_transporte.filter(x=>['PLANIFICADO','EN_RUTA','EN_DESTINO'].includes(x.estado)));},
     async viaje(id){return clon(T.ordenes_transporte.find(x=>x.id===id))||null;},
     async constancias(id){return clon(T.constancias_entrega.filter(x=>x.id_pedido===id));},
+    async reprogramaciones(id){return clon(T.reprogramaciones.filter(x=>x.id_pedido===id));},
+    async reprogramacion(id){return clon(T.reprogramaciones.find(x=>x.id===id))||null;},
     async eventosTms(id){return clon(T.eventos_tms.filter(x=>x.id_pedido===id));},
     async eventoTmsPorClave(c){return clon(T.eventos_tms.find(e=>e.clave===c))||null;}
   };

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {crearRepo,lote,UBICACIONES} from './repo_almacen.mjs';
 import {generarOrden,confirmarPreparacion,seguimientoAlmacen} from '../lib/almacen.js';
-import {recibirCarga,confirmarPlan,confirmarDespacho,registrarLlegada,registrarLectura,confirmarEntrega,seguimientoTransporte,proponerPlan,gruposDeCarga,fechaPrometidaDe,RANGO_TEMPERATURA} from '../lib/transporte.js';
+import {recibirCarga,confirmarPlan,confirmarDespacho,registrarLlegada,registrarLectura,confirmarEntrega,solicitarReprogramacion,decidirReprogramacion,responderReprogramacion,seguimientoTransporte,proponerPlan,gruposDeCarga,fechaPrometidaDe,RANGO_TEMPERATURA} from '../lib/transporte.js';
 
 const HOY='2026-12-11';
 const sumar=xs=>xs.reduce((t,x)=>t+x,0);
@@ -217,4 +217,89 @@ test('Entrega parcial en dos cajas: el saldo entregado se reparte en lotes y el 
   const c=repo.T.cargas_autorizadas[0].lineas[0].lotes;
   assert.equal(sumar(c.map(t=>t.entregadas||0)),70);
   assert.equal(repo.estado(),'ENTREGADO_PARCIAL');
+});
+
+// ---------- Reprogramación ----------
+const pedir=(repo,v,o={})=>solicitarReprogramacion(repo,{id_orden:v.id,nueva_fecha:'2026-12-15',motivo:'Cliente sin personal para recibir',origen:'CLIENTE',fecha:HOY,...o});
+
+test('Reprogramar: el cliente pide, Jefatura aprueba y el viaje vuelve a planificarse con nueva versión',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100});
+  const v=viajes[0];
+  await confirmarPlan(repo,{id_orden:v.id,id_vehiculo:'VEH-02',fecha:HOY});
+  const {reprogramacion:r}=await pedir(repo,v);
+  assert.equal(r.estado,'SOLICITADA');assert.equal(r.fecha_anterior,'2026-12-11');
+  assert.equal(repo.T.ordenes_transporte[0].fecha_vigente,'2026-12-11'); // nada cambia hasta que decide Jefatura
+  const d=await decidirReprogramacion(repo,{id_reprogramacion:r.id,decision:'APROBAR',fecha:HOY});
+  assert.equal(d.reprogramacion.estado,'APLICADA');
+  const nv=repo.T.ordenes_transporte[0];
+  assert.deepEqual([nv.version,nv.fecha_vigente,nv.fecha_prometida,nv.estado,nv.id_vehiculo],[2,'2026-12-15','2026-12-11','PENDIENTE_PLANIFICAR',null]);
+  // el vehículo queda libre y el viaje puede volver a planificarse
+  await confirmarPlan(repo,{id_orden:v.id,id_vehiculo:'VEH-02',fecha:HOY});
+  assert.deepEqual(repo.T.eventos_tms.map(e=>e.tipo).filter(t=>/REPROG|PLANIFICAR_T/.test(t)),['PLANIFICAR_TRASLADO','SOLICITAR_REPROGRAMACION','DECIDIR_REPROGRAMACION','REPROGRAMAR_ENTREGA','PLANIFICAR_TRASLADO']);
+  assert.equal(repo.T.eventos_tms.find(e=>e.tipo==='REPROGRAMAR_ENTREGA').version,2);
+  assert.ok(repo.T.eventos_tms.every(e=>e.id_pedido===id));
+});
+
+test('Reprogramar: si propone Gloria, además del visto bueno de Jefatura el cliente debe aceptar',async()=>{
+  const {repo,viajes}=await planificado({cajas:100});
+  const {reprogramacion:r}=await pedir(repo,viajes[0],{origen:'GLORIA'});
+  await assert.rejects(()=>responderReprogramacion(repo,{id_reprogramacion:r.id,aceptar:true,fecha:HOY}),/no espera respuesta/); // antes de Jefatura
+  const d=await decidirReprogramacion(repo,{id_reprogramacion:r.id,decision:'APROBAR',fecha:HOY});
+  assert.equal(d.reprogramacion.estado,'APROBADA_JEFATURA');
+  assert.equal(repo.T.ordenes_transporte[0].version,1); // aún no se aplica
+  const a=await responderReprogramacion(repo,{id_reprogramacion:r.id,aceptar:true,fecha:HOY});
+  assert.equal(a.reprogramacion.estado,'APLICADA');assert.equal(repo.T.ordenes_transporte[0].fecha_vigente,'2026-12-15');
+});
+
+test('Reprogramar: si el cliente no acepta o Jefatura rechaza, la fecha y la versión no cambian',async()=>{
+  const a=await planificado({cajas:100});
+  const {reprogramacion:r1}=await pedir(a.repo,a.viajes[0],{origen:'GLORIA'});
+  await decidirReprogramacion(a.repo,{id_reprogramacion:r1.id,decision:'APROBAR',fecha:HOY});
+  const x=await responderReprogramacion(a.repo,{id_reprogramacion:r1.id,aceptar:false,fecha:HOY});
+  assert.equal(x.reprogramacion.estado,'RECHAZADA_CLIENTE');assert.equal(a.repo.T.ordenes_transporte[0].fecha_vigente,'2026-12-11');
+  const b=await planificado({cajas:100});
+  const {reprogramacion:r2}=await pedir(b.repo,b.viajes[0]);
+  await assert.rejects(()=>decidirReprogramacion(b.repo,{id_reprogramacion:r2.id,decision:'RECHAZAR',fecha:HOY}),/Explica por qué/);
+  const y=await decidirReprogramacion(b.repo,{id_reprogramacion:r2.id,decision:'RECHAZAR',comentario:'Sin capacidad ese día',fecha:HOY});
+  assert.equal(y.reprogramacion.estado,'RECHAZADA_JEFATURA');
+  assert.deepEqual([b.repo.T.ordenes_transporte[0].version,b.repo.T.ordenes_transporte[0].fecha_vigente],[1,'2026-12-11']);
+  await assert.rejects(()=>decidirReprogramacion(b.repo,{id_reprogramacion:r2.id,decision:'APROBAR',fecha:HOY}),/ya fue decidida/);
+});
+
+test('Reprogramar valida estado del viaje, fecha, motivo, trámite abierto y vigencia del lote',async()=>{
+  const {repo,viajes}=await planificado({cajas:100});
+  const v=viajes[0];
+  await assert.rejects(()=>pedir(repo,v,{nueva_fecha:'2026-12-10'}),/anterior a hoy/);
+  await assert.rejects(()=>pedir(repo,v,{nueva_fecha:'2026-12-11'}),/misma que la actual/);
+  await assert.rejects(()=>pedir(repo,v,{nueva_fecha:'2026-02-31'}),/fecha válida/);
+  await assert.rejects(()=>pedir(repo,v,{nueva_fecha:'mañana'}),/fecha válida/);
+  await assert.rejects(()=>pedir(repo,v,{motivo:'  '}),/motivo/);
+  await assert.rejects(()=>pedir(repo,v,{origen:'OTRO'}),/quién pide/);
+  await assert.rejects(()=>pedir(repo,v,{nueva_fecha:'2027-06-01'}),/vence/); // el lote vence el 2027-06-01
+  await pedir(repo,v);
+  await assert.rejects(()=>pedir(repo,v,{nueva_fecha:'2026-12-16'}),/en trámite/);
+  const s=await seguimientoTransporte(repo,viajes[0].id_pedido,{fecha:HOY});
+  assert.ok(s.alertas.some(a=>a.tipo==='REPROGRAMACION_PENDIENTE'&&/Jefatura Comercial/.test(a.responsable)));
+  assert.equal(s.viajes[0].reprogramable,false);
+});
+
+test('Un viaje en ruta no se reprograma: sería un rechazo o entrega fallida',async()=>{
+  const {repo,viajes}=await planificado({cajas:100});
+  await confirmarPlan(repo,{id_orden:viajes[0].id,id_vehiculo:'VEH-02',fecha:HOY});
+  await confirmarDespacho(repo,{id_orden:viajes[0].id,fecha:HOY});
+  await assert.rejects(()=>pedir(repo,viajes[0]),/ya salió del almacén/);
+});
+
+test('Entrega reprogramada: cumple la promesa vigente pero no el pedido original',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100});
+  const v=viajes[0],nueva='2026-12-15';
+  const {reprogramacion:r}=await pedir(repo,v);
+  await decidirReprogramacion(repo,{id_reprogramacion:r.id,decision:'APROBAR',fecha:HOY});
+  await confirmarPlan(repo,{id_orden:v.id,id_vehiculo:'VEH-02',fecha:HOY});
+  await confirmarDespacho(repo,{id_orden:v.id,fecha:nueva});
+  await registrarLlegada(repo,{id_orden:v.id,hora:'09:00',fecha:nueva});
+  const e=await confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:100}],hora:'09:30',fecha:nueva});
+  assert.equal(e.constancia.cumple_promesa_vigente,true);assert.equal(e.constancia.cumple_pedido_original,false);
+  const s=await seguimientoTransporte(repo,id,{fecha:nueva});
+  assert.deepEqual(s.indicador,{compromisos:1,cumplidos_promesa_vigente:1,cumplidos_pedido_original:0});
 });

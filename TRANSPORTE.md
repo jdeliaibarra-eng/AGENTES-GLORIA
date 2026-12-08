@@ -35,11 +35,24 @@ Estados del pedido por hito: `PREPARADO_PARCIAL` → `PREPARADO` → `DESPACHADO
 - Descontar el stock al despachar (la teoría no fija en qué momento baja el inventario).
 - Nombres de estados y eventos.
 
-## Qué falta (fase 2: excepciones, una por una)
+## Excepción 1 · Reprogramación de la entrega
 
-Reprogramación del pedido, accidente o bloqueo en ruta, temperatura sin señal / fuera de rango con decisión de Calidad, rechazo total o entrega fallida con retorno al almacén, sin vehículo (dividir viaje), confirmación de entrega no recibida por el ERP (conciliación).
+Pestaña Transporte → «Reprogramar la entrega» (solo viajes por planificar o planificados; uno en trámite por viaje).
+
+1. **Solicitud** (cliente o Gloria): nueva fecha, motivo. El agente valida: fecha real y no anterior a hoy, distinta de la vigente, sin trámite abierto y con el lote aún vigente en esa fecha. No cambia nada todavía.
+2. **Decisión de Jefatura Comercial** (aprobar, o rechazar con comentario): cambiar una promesa es de quien tiene la autoridad (S10).
+3. **Aceptación del cliente** solo si la propuso Gloria (si la pidió el cliente, su pedido ya es la aceptación).
+4. **Aplicación**: el viaje pasa a la versión 2, se libera el vehículo y vuelve a «por planificar». La promesa original se conserva, así el indicador mide contra la fecha vigente y contra la original.
+- Si el viaje ya salió (en ruta), no se reprograma: sería un rechazo o entrega fallida (excepción pendiente).
+- Eventos: `SOLICITAR_REPROGRAMACION`, `DECIDIR_REPROGRAMACION`, `RESPONDER_REPROGRAMACION`, `REPROGRAMAR_ENTREGA` (con versión).
+- Supuesto propio: la teoría no detalla este flujo; se arma con S10 (promesa, autoridad, versiones), S11 (alertas y escalamiento) y Teoría 13 (promesa original vs modificada).
+- Límite: no se actualiza la fecha de la promesa en el pedido comercial (solo en el viaje y la bitácora); falta la integración final con el ERP.
+
+## Qué falta (excepciones siguientes, una por una)
+
+Accidente o bloqueo en ruta, temperatura sin señal / fuera de rango con decisión de Calidad, rechazo total o entrega fallida con retorno al almacén, sin vehículo (dividir viaje), confirmación de entrega no recibida por el ERP (conciliación).
 Hoy, ante esos casos, el agente **alerta** al responsable y no actúa por su cuenta; el rechazo total de la entrega se bloquea con un mensaje.
 
 ## Pruebas
 
-`npm test` (incluye `tests/transporte.test.js`, 15 pruebas con repositorio en memoria) y verificación de punta a punta contra PostgreSQL real.
+`npm test` (incluye `tests/transporte.test.js`, 21 pruebas con repositorio en memoria) y verificación de punta a punta contra PostgreSQL real.

@@ -22,7 +22,13 @@ BEGIN
   IF v_sc IS NULL OR v_sc <> 'demo_' || replace(p_id::text,'-','') THEN
     RAISE EXCEPTION 'La sesión de demostración no está inicializada';
   END IF;
-  -- Marcador de instalación completa: la última tabla creada. Si ya existe, no se reinicia nada de esta sesión.
+  -- Reprogramaciones (excepción: cambio de la fecha de entrega). Va antes del marcador para que también la reciban las
+  -- simulaciones que ya tenían Transporte. Versión del viaje y promesa original se conservan; la nueva fecha exige decisión de Jefatura.
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.reprogramaciones (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_orden uuid NOT NULL,
+    origen text NOT NULL CHECK (origen IN ('CLIENTE','GLORIA')), fecha_anterior date, nueva_fecha date NOT NULL, motivo text NOT NULL,
+    estado text NOT NULL, comentario text, decidido_por text, creado_en timestamptz NOT NULL DEFAULT clock_timestamp(), decidido_en timestamptz, aplicado_en timestamptz)$q$,v_sc);
+  -- Marcador de instalación completa: la última tabla de la primera versión. Si ya existe, no se reinicia nada de esta sesión.
   IF to_regclass(format('%I.eventos_tms',v_sc)) IS NOT NULL THEN
     RETURN;
   END IF;

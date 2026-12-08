@@ -7,7 +7,7 @@ const nom=(n,id)=>n[id]||id;
 const tabla=(cab,filas)=>`<div class="table-wrap"><table class="data-table"><thead><tr>${cab.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table></div>`;
 const hora=iso=>{try{return new Date(iso).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'America/Lima'});}catch{return '';}};
 const PRIORIDAD={ALTA:'error',MEDIA:'warn',BAJA:'neutral'};
-const TITULO={SIN_VEHICULO:'Sin vehículo disponible',TEMPERATURA_FUERA_DE_RANGO:'Temperatura fuera de rango',RETRASO_EN_ENTREGA:'Llegada fuera de la ventana',DIFERENCIA_EN_ENTREGA:'Diferencia en la entrega'};
+const TITULO={SIN_VEHICULO:'Sin vehículo disponible',TEMPERATURA_FUERA_DE_RANGO:'Temperatura fuera de rango',REPROGRAMACION_PENDIENTE:'Reprogramación en trámite',RETRASO_EN_ENTREGA:'Llegada fuera de la ventana',DIFERENCIA_EN_ENTREGA:'Diferencia en la entrega'};
 const REQ={SECO:'Seco',REFRIGERADO:'Refrigerado (cadena de frío)'};
 
 export const sinPedidoTransporte=()=>`<div class="card empty">Aún no hay un pedido confirmado. Transporte recibe la carga que autoriza el almacén.</div>`;
@@ -54,6 +54,31 @@ function accionesViaje(v,h,n){
 }
 const s0=v=>'0 a 6 °C';
 
+function reprogramar(v,h){
+  if(!v.reprogramable)return '';
+  const id=h.esc(v.id);
+  return `<details class="alm-reprog"><summary>Reprogramar la entrega</summary><div class="alm-conf">
+    <label class="field"><span>Quién lo pide</span><select data-tms-origen="${id}"><option value="CLIENTE">El cliente</option><option value="GLORIA">Gloria (requiere aceptación del cliente)</option></select></label>
+    <label class="field"><span>Nueva fecha</span><input type="date" data-tms-nueva="${id}"/></label>
+    <label class="field"><span>Motivo</span><input type="text" maxlength="200" data-tms-motivo="${id}"/></label></div>
+    <div class="alm-acciones">${h.button('Solicitar reprogramación',`data-tms="solicitar_reprogramacion" data-viaje="${id}"`,'secondary')}</div></details>`;
+}
+
+function reprogramaciones(s,h){
+  const lista=s.reprogramaciones||[];
+  if(!lista.length)return '';
+  const num=id=>s.viajes.find(v=>v.id===id)?.numero||'';
+  const E={SOLICITADA:['Esperando a Jefatura','warn'],APROBADA_JEFATURA:['Aprobada; falta el cliente','warn'],APLICADA:['Aplicada','success'],RECHAZADA_JEFATURA:['Rechazada por Jefatura','error'],RECHAZADA_CLIENTE:['Rechazada por el cliente','error']};
+  return `<section class="card alm-bloque"><h2>Reprogramaciones <small>cambiar una fecha es cambiar una promesa</small></h2>${lista.map(r=>{
+    const e=E[r.estado]||[r.estado,'neutral'],rid=h.esc(r.id);
+    const acc=r.estado==='SOLICITADA'?`<div class="alm-conf"><label class="field"><span>Comentario (obligatorio si rechazas)</span><input type="text" maxlength="200" data-tms-coment="${rid}"/></label></div>
+      <div class="alm-acciones">${h.button('Aprobar (Jefatura Comercial)',`data-tms="decidir_aprobar" data-rep="${rid}"`,'primary')} ${h.button('Rechazar',`data-tms="decidir_rechazar" data-rep="${rid}"`,'secondary')}</div>`
+      :r.estado==='APROBADA_JEFATURA'?`<div class="alm-acciones">${h.button('El cliente acepta',`data-tms="cliente_acepta" data-rep="${rid}"`,'primary')} ${h.button('El cliente no acepta',`data-tms="cliente_rechaza" data-rep="${rid}"`,'secondary')}</div>`:'';
+    return `<article class="alm-faltante"><div class="alm-cab">${h.badge(e[0],e[1])} <b>${h.esc(num(r.id_orden))}</b> <small>${r.origen==='CLIENTE'?'Pide el cliente':'Propone Gloria'}</small></div>
+      <p>Del ${h.day(r.fecha_anterior)} al <b>${h.day(r.nueva_fecha)}</b>. Motivo: ${h.esc(r.motivo)}${r.comentario?` · Jefatura: ${h.esc(r.comentario)}`:''}</p>${acc}</article>`;}).join('')}
+    <small class="alm-nota">La promesa original se conserva: el indicador de servicio mide contra la fecha vigente y contra la original.</small></section>`;
+}
+
 function viajes(s,h,n){
   if(!s.viajes.length)return '';
   return `<section class="card alm-bloque"><h2>Viajes <small>un viaje por carga y por requisito de transporte</small></h2>${s.viajes.map(v=>`<article class="alm-faltante">
@@ -61,7 +86,7 @@ function viajes(s,h,n){
     <p>${v.lineas.map(l=>`${h.esc(nom(n,l.id_producto))}: ${l.cajas} cajas (${l.lotes.map(t=>`${h.esc(t.id_lote)} · ${h.esc(t.id_ubicacion||'')}`).join(', ')})`).join('<br/>')}</p>
     <p class="alm-nota">Destino: ${h.esc(v.destino?.cliente||'')} · ${h.esc(v.destino?.direccion||'')}${v.destino?.distrito?`, ${h.esc(v.destino.distrito)}`:''}</p>
     ${v.lecturas.length?`<p class="alm-nota">Temperatura: ${v.lecturas.map(l=>`${h.esc(l.hora)} ${l.valor} °C ${l.estado==='FUERA_DE_RANGO'?'⚠':'✓'}`).join(' · ')}</p>`:''}
-    ${v.constancia?`<div class="notice ${v.constancia.completa?'success':'warn'}"><b>Constancia de entrega.</b> Recibió ${h.esc(v.constancia.receptor)} a las ${h.esc(v.constancia.hora)}: ${v.constancia.lineas.map(l=>`${h.esc(nom(n,l.id_producto))} ${l.recibidas}/${l.despachadas}`).join(', ')}.${v.constancia.observacion?` Observación: ${h.esc(v.constancia.observacion)}.`:''}</div>`:accionesViaje(v,h,n)}</article>`).join('')}</section>`;
+    ${v.fecha_vigente&&v.fecha_prometida&&v.fecha_vigente!==v.fecha_prometida?`<p class="alm-nota">Versión ${v.version} · fecha vigente ${h.day(v.fecha_vigente)} (promesa original ${h.day(v.fecha_prometida)})</p>`:''}${v.constancia?`<div class="notice ${v.constancia.completa?'success':'warn'}"><b>Constancia de entrega.</b> Recibió ${h.esc(v.constancia.receptor)} a las ${h.esc(v.constancia.hora)}: ${v.constancia.lineas.map(l=>`${h.esc(nom(n,l.id_producto))} ${l.recibidas}/${l.despachadas}`).join(', ')}.${v.constancia.observacion?` Observación: ${h.esc(v.constancia.observacion)}.`:''}</div>`:accionesViaje(v,h,n)}${v.constancia?'':reprogramar(v,h)}</article>`).join('')}</section>`;
 }
 
 function flota(s,h){
@@ -86,5 +111,5 @@ export function vistaTransporte(s,h,n){
   return `${h.head('🚚','Agente de Transporte','Planificar vehículo y horario, despachar, seguir el viaje y registrar la constancia de entrega.')}
   <section class="card alm-estado"><div><b>Pedido ${h.esc(s.pedido.id_pedido.slice(0,8).toUpperCase())}</b> ${h.esc(s.pedido.cliente?.razon_social||'')} ${h.badge(String(s.pedido.estado).replaceAll('_',' '),s.pedido.estado==='ENTREGADO'?'success':'warn')}</div>
     <div class="alm-siguiente"><span>Siguiente paso</span><strong>${h.esc(s.siguiente_paso)}</strong></div></section>
-  ${alertas(s,h)}${porRecibir(s,h)}${viajes(s,h,n)}${indicador(s,h)}${flota(s,h)}${bitacora(s,h)}`;
+  ${alertas(s,h)}${porRecibir(s,h)}${viajes(s,h,n)}${reprogramaciones(s,h)}${indicador(s,h)}${flota(s,h)}${bitacora(s,h)}`;
 }
