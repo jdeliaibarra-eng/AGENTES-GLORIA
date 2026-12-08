@@ -1,5 +1,6 @@
 const $ = (sel,root=document) => root.querySelector(sel);
 const $$ = (sel,root=document) => [...root.querySelectorAll(sel)];
+import {sinPedidoAlmacen,vistaAlmacen,faltanteJefatura,faltanteCliente} from './almacen-ui.js?v=almacen';
 const ESCENARIO=new URLSearchParams(location.search).get('escenario');
 
 const ES_CASO_PC3=ESCENARIO==='pc3';
@@ -19,7 +20,7 @@ const sesionActual=sessionStorage.getItem(DEMO_SESION_KEY)||nuevaSesionId();
 // Vista del CLIENTE (solo el chat y lo suyo) o del PERSONAL de Gloria (jefatura, finanzas). Es un simulador: no hay inicio de sesión.
 const ROL_KEY='gloria_rol_v1';
 const rolInicial=(()=>{try{const r=new URLSearchParams(location.search).get('vista')||sessionStorage.getItem(ROL_KEY);return r==='personal'?'personal':'cliente';}catch{return 'cliente';}})();
-const app={sesionId:sesionActual,view:rolInicial==='personal'?'clientes':'chat',rol:rolInicial,clienteId:'CLI-LA-001',cotizacionId:null,conversacionId:null,mensajes:[],datos:null,staff:{finanzas:[],jefatura:[]},ultimoMotor:null,ultimoProveedor:null,diagnosticoGroq:null,busy:false};
+const app={sesionId:sesionActual,view:rolInicial==='personal'?'clientes':'chat',rol:rolInicial,clienteId:'CLI-LA-001',cotizacionId:null,conversacionId:null,mensajes:[],datos:null,staff:{finanzas:[],jefatura:[]},ultimoMotor:null,ultimoProveedor:null,diagnosticoGroq:null,busy:false,almacen:null,almacenError:null};
 const esc=x=>String(x??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const money=x=>new Intl.NumberFormat('es-PE',{style:'currency',currency:'PEN'}).format(Number(x||0));
 const day=x=>!x?'—':new Date(String(x).slice(0,10)+'T12:00:00Z').toLocaleDateString('es-PE',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'});
@@ -65,6 +66,57 @@ async function api(url,{method='GET',body}={}){
     throw error;
   }
 }
+// ---- Agente de Almacén (WMS): trabaja sobre el pedido que confirma el Agente Comercial ----
+const pedidoActual=()=>app.datos?.cliente?.pedidos?.[0]||null;
+const nombresProducto=ps=>Object.fromEntries((ps||[]).map(p=>[p.id_producto,p.nombre]));
+const hUI={esc,money,day,badge,button,head};
+// Se consulta solo donde se usa (Almacén, bandeja de Jefatura y Pedidos del cliente).
+const necesitaAlmacen=()=>!!pedidoActual()&&['almacen','jefatura','pedidos'].includes(app.view);
+async function cargarAlmacen(){
+  const p=pedidoActual();
+  if(!p||!necesitaAlmacen()){app.almacen=null;app.almacenError=null;return;}
+  try{app.almacen=await api('/api/almacen?id_pedido='+encodeURIComponent(p.id_pedido));app.almacenError=null;}
+  catch(err){app.almacen=null;app.almacenError=err.message;}
+}
+function almacenView(){
+  const t=['📦','Agente de Almacén','Recibir, ubicar, preparar y confirmar.'];
+  if(!pedidoActual())return head(...t)+sinPedidoAlmacen(hUI);
+  if(app.almacenError)return head(...t)+`<div class="notice error"><strong>No se pudo cargar el almacén.</strong> ${esc(app.almacenError)}<br/><small>Si es la primera vez, comprueba que ejecutaste <code>sql/06_almacen_wms.sql</code> en Supabase.</small></div>`;
+  if(!app.almacen?.seguimiento)return head(...t)+'<div class="loader"><div class="spin"></div><p>Cargando el almacén...</p></div>';
+  return vistaAlmacen(app.almacen.seguimiento,app.almacen.inventario,hUI,nombresProducto(app.datos.productos));
+}
+const MENSAJES_ALM={
+  generar_orden:r=>r.ya_existia?'La orden ya estaba registrada.':`Orden ${r.orden.numero} enviada al WMS.`,
+  recibir_produccion:r=>r.ya_procesado?'Esa recepción ya estaba registrada.':`Producción recibida en el lote ${r.lote}; queda en inspección.`,
+  decidir_calidad:r=>r.calidad==='LIBERADO'?`Calidad liberó el lote ${r.lote}.`:`Calidad bloqueó el lote ${r.lote}.`,
+  ubicar:r=>r.ya_procesado?'El lote ya estaba en esa ubicación.':`Lote ${r.id_lote} ubicado en ${r.id_ubicacion}.`,
+  confirmar_preparacion:r=>r.faltante?'Preparación confirmada con faltante: se escaló a Jefatura Comercial.':`Preparación completa. Carga ${r.carga.numero} autorizada para Transporte.`,
+  decidir_faltante:r=>r.faltante.estado==='APROBADO_JEFATURA'?'Opción aprobada; falta la aceptación del cliente.':'Propuesta rechazada: queda en gestión manual.',
+  responder_faltante:r=>r.faltante.estado==='RESUELTO'?(r.carga?`El cliente aceptó. Carga ${r.carga.numero} autorizada.`:'El cliente aceptó la nueva fecha.'):'El cliente no aceptó: queda en gestión manual.'
+};
+async function accionAlmacen(el){
+  const p=pedidoActual();if(!p)return toast('Primero confirma un pedido.',true);
+  const k=el.dataset.alm,$v=s=>$(s)?.value||'';
+  const falt=el.dataset.falt,lote=el.dataset.lote;
+  const mapa={
+    generar_orden:['generar_orden',{}],
+    recibir_produccion:['recibir_produccion',{id_asignacion:el.dataset.asg,fecha_vencimiento:$v(`[data-alm-vence="${el.dataset.asg}"]`)}],
+    calidad_liberar:['decidir_calidad',{id_lote:lote,decision:'LIBERAR'}],
+    calidad_bloquear:['decidir_calidad',{id_lote:lote,decision:'BLOQUEAR',comentario:$v('[data-alm-motivo-calidad]')}],
+    ubicar:['ubicar',{id_lote:lote,id_ubicacion:$v(`[data-alm-ubic="${lote}"]`)}],
+    confirmar_preparacion:['confirmar_preparacion',{id_orden:el.dataset.orden,lineas:$$('[data-alm-prep]').map(i=>{const id=i.dataset.almPrep;return {id_producto:id,cajas:i.value===''?NaN:Number(i.value),motivo:$v(`[data-alm-motivo="${id}"]`)||undefined,detalle:$v(`[data-alm-detalle="${id}"]`)||undefined};})}],
+    decidir_aprobar:['decidir_faltante',{id_faltante:falt,decision:'APROBAR',opcion:$v(`[data-alm-opcion="${falt}"]`),nueva_fecha:$v(`[data-alm-fecha="${falt}"]`)||undefined,comentario:$v(`[data-alm-coment="${falt}"]`)}],
+    decidir_rechazar:['decidir_faltante',{id_faltante:falt,decision:'RECHAZAR',comentario:$v(`[data-alm-coment="${falt}"]`)}],
+    cliente_acepta:['responder_faltante',{id_faltante:falt,aceptar:true}],
+    cliente_rechaza:['responder_faltante',{id_faltante:falt,aceptar:false}]
+  };
+  const par=mapa[k];if(!par)return;
+  const [accion,extra]=par;
+  const d=await api('/api/almacen',{method:'POST',body:{accion,id_pedido:p.id_pedido,...extra}});
+  app.almacen={seguimiento:d.seguimiento,inventario:d.inventario};app.almacenError=null;
+  toast(MENSAJES_ALM[accion](d.resultado));
+  await cargar({silencioso:true});
+}
 async function cargar({silencioso=false}={}){
   try{
     const qs=new URLSearchParams({cliente_id:app.clienteId});if(app.cotizacionId)qs.set('cotizacion_id',app.cotizacionId);
@@ -75,6 +127,7 @@ async function cargar({silencioso=false}={}){
       app.mensajes=d.cliente.ultima_conversacion.mensajes||[];
     }
     if(!app.cotizacionId && d.cotizacion?.id_cotizacion)app.cotizacionId=d.cotizacion.id_cotizacion;
+    if(necesitaAlmacen())await cargarAlmacen();
     if(!d.cliente && d.clientes.length)app.clienteId=d.clientes[0].id_cliente;
     render();
   }catch(err){
@@ -99,12 +152,13 @@ async function elegirVista(view){
   if(!permitida(view))view=vistaInicial();
   app.view=view;render();
   if(['finanzas','jefatura'].includes(view))cargarStaff(view);
+  if(necesitaAlmacen()){await cargarAlmacen();render();}
 }
 function cambiarCliente(id){app.clienteId=id;app.cotizacionId=null;app.conversacionId=null;app.mensajes=[];app.view=vistaInicial();cargar();}
 function menu(){
   aplicarRol();
   $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===app.view));
-  const topActual=['finanzas','jefatura'].includes(app.view)?app.view:'chat';
+  const topActual=['almacen','finanzas','jefatura'].includes(app.view)?app.view:'chat';
   $$('[data-top]').forEach(b=>b.classList.toggle('selected',b.dataset.top===topActual));
   const corte=ES_CASO_PC3&&app.datos?.escenario_pc3?.fecha_corte;
   // En el caso PC3 la pantalla muestra la fecha SIMULADA (la del caso), no la real, para que todo sea coherente.
@@ -112,7 +166,7 @@ function menu(){
 }
 function render(){menu();if(!app.datos)return;
   const v=app.view;
-  $('#workspace').innerHTML=selectorEscenario()+(v==='chat'?chatView():v==='clientes'?clientesView():v==='productos'?productosView():v==='cotizaciones'?cotizacionesView():v==='pedidos'?pedidosView():v==='stock'?stockView():v==='produccion'?produccionView():v==='finanzas'||v==='jefatura'?staffView(v):chatView());
+  $('#workspace').innerHTML=selectorEscenario()+(v==='chat'?chatView():v==='clientes'?clientesView():v==='productos'?productosView():v==='cotizaciones'?cotizacionesView():v==='pedidos'?pedidosView():v==='stock'?stockView():v==='produccion'?produccionView():v==='almacen'?almacenView():v==='finanzas'||v==='jefatura'?staffView(v):chatView());
   if(v==='chat'){const box=$('.chat-messages');if(box)box.scrollTop=box.scrollHeight;}
 }
 function barCliente(){const c=app.datos.cliente?.cliente;return `<div class="client-bar card"><strong>Cliente:</strong><select id="selectCliente" aria-label="Seleccionar cliente">${app.datos.clientes.map(x=>`<option value="${esc(x.id_cliente)}" ${x.id_cliente===app.clienteId?'selected':''}>${esc(x.razon_social)}</option>`).join('')}</select>${c?`<div class="credit">${Number(c.linea_credito)>0?badge('✓ Crédito aprobado','success'):badge('Sin crédito aprobado','warn')}<small>Línea: ${money(c.linea_credito)} &nbsp; | &nbsp; Plazo: ${c.plazo_credito_dias||0} días</small></div>`:''}</div>`;}
@@ -231,7 +285,7 @@ function clientesView(){const c=app.datos.cliente;return `${head('♧','Clientes
   <p class="footnote">Los RUC, correos y teléfonos precargados son datos sintéticos. Un cliente nuevo empieza sin crédito y solicita evaluación opcional.</p>`;}
 function productosView(){return `${head('▣','Catálogo de productos','Solo leches Gloria · Imágenes ilustrativas del prototipo.')}<div class="cards">${app.datos.productos.map(p=>`<article class="card item-card"><img class="product-img" src="${esc(p.imagen)}" alt="Ilustración de ${esc(p.nombre)}"/><h3>${esc(p.nombre)}</h3><p>${esc(p.presentacion)} · SKU ${esc(p.sku)}</p><div class="smallinfo">Precio lista sin IGV: <strong>${money(p.precio)} / caja</strong></div><div class="card-actions">${button(quote()&&quote().estado!=='CONFIRMADA'?'Añadir a la cotización':'Cotizar producto',`data-producto-cotizar="${esc(p.id_producto)}"`,'primary')}</div></article>`).join('')}</div>`;}
 function cotizacionesView(){const arr=app.datos.cliente?.cotizaciones||[];return `${head('▤','Cotizaciones','Versiones y estados de negociación del cliente seleccionado.')}${barCliente()}<div class="toolbar">${button('+ Nueva cotización','data-fast="cotizar"','primary')}</div>${arr.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Creada</th><th>Versión</th><th>Producto</th><th>Cajas</th><th>Descuento</th><th>Total</th><th>Estado</th><th></th></tr></thead><tbody>${arr.map(q=>`<tr><td>${day(q.fecha_emision)}</td><td>V${q.version}</td><td>${esc(q.producto_nombre)}</td><td>${q.cantidad}</td><td>${q.descuento_pct}%</td><td>${money(q.total)}</td><td>${badge(q.estado,q.estado==='CONFIRMADA'?'success':'warn')}</td><td>${button('Continuar',`data-abrir-cotizacion="${esc(q.id_cotizacion)}"`,'secondary')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="card empty">Aún no hay cotizaciones para este cliente.</div>'}`;}
-function pedidosView(){const arr=app.datos.cliente?.pedidos||[];return `${head('▧','Pedidos','Solo se crean después de aprobaciones y aceptación del cliente.')}${barCliente()}${arr.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Pedido</th><th>Estado</th><th>Total</th><th>Forma de pago</th><th>Entregas</th></tr></thead><tbody>${arr.map(p=>`<tr><td>${day(p.creado_en)}</td><td>${esc(p.id_pedido.slice(0,8).toUpperCase())}</td><td>${badge(p.estado,p.estado==='PROGRAMADO_CONDICIONAL'?'warn':'success')}</td><td>${money(p.total)}</td><td>${esc(p.forma_pago)}</td><td>${p.entregas.map(e=>`${esc(app.datos.productos.find(x=>x.id_producto===e.id_producto)?.nombre||'Leche')}: ${e.cajas} cajas (${day(e.fecha)})`).join(' / ')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="card empty">Aún no hay pedidos confirmados.</div>'}<div class="notice" style="margin-top:14px">Un pedido con producción programada se registra como <b>condicional</b> hasta la liberación de Calidad y la validación logística.</div>`;}
+function pedidosView(){const arr=app.datos.cliente?.pedidos||[];return `${head('▧','Pedidos','Solo se crean después de aprobaciones y aceptación del cliente.')}${barCliente()}${arr.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Pedido</th><th>Estado</th><th>Total</th><th>Forma de pago</th><th>Entregas</th></tr></thead><tbody>${arr.map(p=>`<tr><td>${day(p.creado_en)}</td><td>${esc(p.id_pedido.slice(0,8).toUpperCase())}</td><td>${badge(p.estado,p.estado==='PROGRAMADO_CONDICIONAL'?'warn':'success')}</td><td>${money(p.total)}</td><td>${esc(p.forma_pago)}</td><td>${p.entregas.map(e=>`${esc(app.datos.productos.find(x=>x.id_producto===e.id_producto)?.nombre||'Leche')}: ${e.cajas} cajas (${day(e.fecha)})`).join(' / ')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="card empty">Aún no hay pedidos confirmados.</div>'}<div class="notice" style="margin-top:14px">Un pedido con producción programada se registra como <b>condicional</b> hasta la liberación de Calidad y la confirmación del almacén.</div>${app.almacen?.seguimiento?faltanteCliente(app.almacen.seguimiento,hUI,nombresProducto(app.datos.productos)):''}`;}
 function stockView(){const l=app.datos.lotes||[];return `${head('◫','Stock y lotes','El ERP considera disponibles solo los lotes liberados por Calidad y no reservados.')}
   <div class="table-wrap"><table class="data-table"><thead><tr><th>Lote</th><th>Producto</th><th>Almacén</th><th>Cajas físicas</th><th>Calidad</th><th>Vencimiento</th></tr></thead><tbody>${l.map(x=>`<tr><td>${esc(x.id_lote)}</td><td>${esc(x.producto)}</td><td>${esc(x.almacen)}</td><td>${x.cajas}</td><td>${badge(x.calidad,x.calidad==='LIBERADO'?'success':'warn')}</td><td>${day(x.fecha_vencimiento)}</td></tr>`).join('')}</tbody></table></div><div class="notice" style="margin-top:14px">Ejemplo central: UHT tiene 250 cajas liberadas y otras 40 en inspección que <strong>NO</strong> se cuentan en la disponibilidad comercial. Las reservas de pedidos confirmados también descuentan stock.</div>`;}
 function produccionView(){const l=app.datos.planes||[];return `${head('▥','Plan de producción (PP-PI)','El agente consulta esta tabla al detectar un faltante de stock.')}
@@ -240,7 +294,8 @@ function staffView(rol){const fin=rol==='finanzas',arr=app.staff[rol];return `${
   <div class="notice">${fin?'Finanzas puede aprobar una línea, ofrecer un monto menor o rechazarla. El cliente debe aceptar antes de que se active el crédito.':'Jefatura puede aprobar el porcentaje, ofrecer uno menor o rechazarlo; el descuento nunca se aplica sin aceptación del cliente.'}</div>
   <div class="toolbar" style="margin-top:13px">${button('Actualizar solicitudes',`data-actualizar-staff="${rol}"`,'secondary')}</div>
   <h2 class="section-title">Solicitudes recibidas</h2>
-  ${!arr.length?'<div class="card empty">No hay solicitudes cargadas o pendientes. Pulsa «Actualizar solicitudes» para revisar.</div>':arr.map(s=>renderSolicitud(s,rol)).join('')}`;}
+  ${!arr.length?'<div class="card empty">No hay solicitudes cargadas o pendientes. Pulsa «Actualizar solicitudes» para revisar.</div>':arr.map(s=>renderSolicitud(s,rol)).join('')}
+  ${rol==='jefatura'&&app.almacen?.seguimiento?faltanteJefatura(app.almacen.seguimiento,hUI,nombresProducto(app.datos.productos)):''}`;}
 function renderSolicitud(s,rol){const fin=rol==='finanzas';const pending=fin?s.estado==='PENDIENTE_FINANZAS':s.estado==='PENDIENTE_JEFATURA';return `<article class="card staff-card" data-staff-card="${esc(s.id_solicitud)}"><div class="staff-meta"><strong>${esc(s.razon_social)}</strong>${badge(s.estado,pending?'warn':s.estado==='OFERTADO'||s.estado==='ACEPTADA_CLIENTE'?'success':'neutral')}</div>
   <p>${fin?`Solicitó crédito: <strong>${money(s.monto_solicitado)}</strong> · ${s.plazo_solicitado} días. Línea actual: ${money(s.linea_credito)}.`:`Descuento solicitado: <strong>${s.solicitado_pct}%</strong> · ${esc(s.producto_nombre)} · ${s.cantidad} cajas. Margen mínimo: ${s.margen_minimo}%.`}</p>
   ${pending?`<div class="staff-actions">${fin?`<label class="field">Monto a ofrecer<input data-value="monto" type="number" step="0.01" min="1" value="${s.monto_solicitado}"/></label><label class="field">Plazo días<input data-value="plazo" type="number" min="1" max="120" value="${s.plazo_solicitado}"/></label>`:`<label class="field">% a ofrecer (máx. 12)<input data-value="pct" type="number" min="0" max="12" step="0.5" value="${s.solicitado_pct}"/></label>`}<label class="field comment">Observación<input data-value="comentario" maxlength="500" placeholder="Motivo / evidencia"/></label>${button('Aprobar',`data-staff-decision="APROBAR" data-id="${esc(s.id_solicitud)}" data-rol="${rol}"`,'primary')}${button('Ofrecer otro monto / %',`data-staff-decision="CONTRAOFERTAR" data-id="${esc(s.id_solicitud)}" data-rol="${rol}"`,'secondary')}${button('Rechazar',`data-staff-decision="RECHAZAR" data-id="${esc(s.id_solicitud)}" data-rol="${rol}"`,'danger')}</div>`:`<p><strong>Decisión:</strong> ${esc(s.estado)}${s.monto_ofrecido?' · '+money(s.monto_ofrecido):''}${s.ofrecido_pct!=null?' · '+s.ofrecido_pct+'%':''}${s.comentario?' · '+esc(s.comentario):''}</p>`}</article>`;}
@@ -298,6 +353,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el
   if(el.dataset.close!==undefined)return cerrarModal();
   if(el.dataset.modo!==undefined)return setRol(el.dataset.modo);
   if(el.dataset.imprimir!==undefined)return window.print();
+  if(el.dataset.alm!==undefined)return run(()=>accionAlmacen(el));
   if(el.dataset.top!==undefined)return elegirVista(el.dataset.top);
   if(el.dataset.view!==undefined)return elegirVista(el.dataset.view);
   if(el.dataset.actualizarStaff!==undefined)return cargarStaff(el.dataset.actualizarStaff);

@@ -1,0 +1,115 @@
+// Pantallas del Agente de Almacén (WMS). Solo dibuja HTML a partir del seguimiento que entrega /api/almacen.
+// Las reglas viven en el servidor (lib/almacen.js); aquí no se decide nada. «h» trae los ayudantes de app.js (esc, badge, button, head, day).
+const MOTIVOS={DANADA:'Cajas dañadas',NO_ENCONTRADA:'Cajas no encontradas en la ubicación',DIFERENCIA_CONTEO:'Diferencia de conteo',LOTE_RETENIDO:'Lote retenido en el almacén',OTRO:'Otro (detallar)'};
+const ESTADOS={PENDIENTE_PREPARAR:['Por preparar','warn'],PREPARADA:['Preparada completa','success'],PREPARADA_CON_FALTANTE:['Con faltante','error'],
+  PREPARADA_PARCIAL_AUTORIZADA:['Parcial autorizada','success'],REPROGRAMADA:['Reprogramada','neutral'],ABIERTO:['Esperando a Jefatura','warn'],
+  APROBADO_JEFATURA:['Aprobado; falta el cliente','warn'],RESUELTO:['Resuelto','success'],RECHAZADO_JEFATURA:['Rechazado por Jefatura','error'],RECHAZADO_CLIENTE:['Rechazado por el cliente','error'],
+  LISTA_PARA_DESPACHO:['Lista para despacho','success'],EN_INSPECCION:['En inspección','warn'],LIBERADO:['Liberado','success'],BLOQUEADO:['Bloqueado','error']};
+const est=(h,k)=>{const [t,s]=ESTADOS[k]||[String(k).replaceAll('_',' '),'neutral'];return h.badge(t,s);};
+const nom=(n,id)=>n[id]||id;
+const tabla=(cab,filas)=>`<div class="table-wrap"><table class="data-table"><thead><tr>${cab.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table></div>`;
+const hora=iso=>{try{return new Date(iso).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'America/Lima'});}catch{return '';}};
+
+export const sinPedidoAlmacen=h=>`<div class="card empty">Aún no hay un pedido confirmado. El almacén trabaja sobre el pedido que confirma el Agente Comercial.</div>`;
+
+function resumenProductos(s,h,n){
+  return `<section class="card alm-bloque"><h2>Pedido por producto</h2>${tabla(['Producto','Solicitadas','Por preparar','En producción','Preparadas','Autorizadas','Faltan'],
+    s.resumen.map(r=>`<tr><td>${h.esc(nom(n,r.id_producto))}</td><td>${r.solicitadas}</td><td>${r.por_preparar}${r.sin_ubicar?` <small class="alm-aviso">(+${r.sin_ubicar} sin ubicar)</small>`:''}</td><td>${r.en_produccion}</td><td>${r.preparadas}</td><td>${r.autorizadas}</td><td>${r.faltan?`<b>${r.faltan}</b>`:'0'}</td></tr>`))}
+    <small class="alm-nota">Autorizadas = cajas que ya pueden pasar a Transporte. Faltan = solicitadas − autorizadas.</small></section>`;
+}
+
+function ordenActiva(s,h,n){
+  const o=s.ordenes.find(x=>x.estado==='PENDIENTE_PREPARAR');
+  if(!o){
+    const puede=s.tareas_pendientes.length>0&&!s.faltantes.some(f=>['ABIERTO','APROBADO_JEFATURA'].includes(f.estado))&&s.pedido.estado!=='PREPARADO';
+    return `<section class="card alm-bloque"><h2>Orden de preparación <small>ERP → WMS</small></h2>
+      <p class="alm-texto">${puede?`Hay ${s.tareas_pendientes.reduce((t,x)=>t+x.cajas,0)} cajas listas para preparar (lotes liberados, vigentes y ubicados).`:h.esc(s.siguiente_paso)}</p>
+      ${puede?`<div class="alm-acciones">${h.button('Enviar orden de preparación al WMS',`data-alm="generar_orden"`,'primary')}</div><small class="alm-nota">Actor: ERP. La orden queda registrada una sola vez (clave de idempotencia).</small>`:''}</section>`;
+  }
+  const filas=o.tareas.map(t=>`<tr><td>${h.esc(nom(n,t.id_producto))}</td><td>${h.esc(t.id_lote)}</td><td><b>${h.esc(t.id_ubicacion)}</b></td><td>${t.cajas}</td><td>${h.day(t.fecha_vencimiento)}</td></tr>`);
+  const entradas=o.lineas.map(l=>`<div class="alm-fila-conf"><label class="field"><span>${h.esc(nom(n,l.id_producto))} · indicadas ${l.a_preparar}</span>
+      <input type="number" min="0" max="${l.a_preparar}" step="1" value="${l.a_preparar}" data-alm-prep="${h.esc(l.id_producto)}" data-max="${l.a_preparar}" aria-label="Cajas preparadas de ${h.esc(nom(n,l.id_producto))}"/></label>
+      <label class="field"><span>Motivo si faltan</span><select data-alm-motivo="${h.esc(l.id_producto)}"><option value="">—</option>${Object.entries(MOTIVOS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
+      <label class="field"><span>Detalle (solo «Otro»)</span><input type="text" maxlength="200" data-alm-detalle="${h.esc(l.id_producto)}"/></label></div>`).join('');
+  return `<section class="card alm-bloque"><h2>Preparar y confirmar <small>${h.esc(o.numero)} · versión ${o.version}</small></h2>
+    <p class="alm-texto">Tarea de picking: qué recoger, cuánto y de qué ubicación (primero el lote que vence antes).</p>
+    ${tabla(['Producto','Lote','Ubicación','Cajas a recoger','Vence'],filas)}
+    <h3>Confirmación del operario</h3><p class="alm-nota">Registra las cajas realmente preparadas. Si son menos que las indicadas, elige el motivo: el agente no decide qué hacer, escala el faltante.</p>
+    <div class="alm-conf">${entradas}</div>
+    <div class="alm-acciones">${h.button('Confirmar preparación',`data-alm="confirmar_preparacion" data-orden="${h.esc(o.id)}"`,'primary')}</div></section>`;
+}
+
+function produccionPendiente(s,h,n){
+  const filas=s.produccion.filter(p=>p.estado==='CONDICIONAL');
+  const recibidas=s.produccion.filter(p=>p.estado==='RECIBIDA');
+  if(!filas.length&&!recibidas.length)return '';
+  const f=filas.map(p=>{const lista=String(p.fecha_disponibilidad).slice(0,10)<=s.fecha_sim;
+    return `<tr><td>${h.esc(nom(n,p.id_producto))}</td><td>${h.esc(p.id_plan)}</td><td>${p.cajas}</td><td>${h.day(p.fecha_disponibilidad)}</td>
+      <td>${lista?`<input type="date" data-alm-vence="${p.id_asignacion}" aria-label="Fecha de vencimiento del lote"/> ${h.button('Recibir producción',`data-alm="recibir_produccion" data-asg="${p.id_asignacion}"`,'secondary')}`:`<small class="alm-nota">Aún no está disponible (${h.day(p.fecha_disponibilidad)}).</small>`}</td></tr>`;});
+  const r=recibidas.map(p=>`<tr><td>${h.esc(nom(n,p.id_producto))}</td><td>${h.esc(p.id_plan)}</td><td>${p.cajas}</td><td>${h.day(p.fecha_disponibilidad)}</td><td>${est(h,'EN_INSPECCION')} <small class="alm-nota">Espera la decisión de Calidad (más abajo).</small></td></tr>`);
+  return `<section class="card alm-bloque"><h2>Recibir producción <small>Producción → Almacén</small></h2>${tabla(['Producto','Plan','Cajas','Disponible','Acción'],[...f,...r])}
+    <small class="alm-nota">Ningún lote entra sin fecha de vencimiento ni estado. El lote queda en inspección hasta que Calidad decida.</small></section>`;
+}
+
+function inventario(inv,h,n){
+  const lotes=inv.lotes.map(l=>{
+    const opciones=inv.ubicaciones.filter(u=>u.almacen===l.almacen).map(u=>`<option value="${h.esc(u.id_ubicacion)}" ${u.id_ubicacion===l.id_ubicacion?'selected':''}>${h.esc(u.id_ubicacion)} (${u.ocupadas}/${u.capacidad_cajas})</option>`).join('');
+    const ubic=l.calidad==='BLOQUEADO'?'—':`<select data-alm-ubic="${h.esc(l.id_lote)}" aria-label="Ubicación del lote ${h.esc(l.id_lote)}">${l.id_ubicacion?'':'<option value="">Sin ubicar</option>'}${opciones}</select> ${h.button(l.id_ubicacion?'Reubicar':'Ubicar',`data-alm="ubicar" data-lote="${h.esc(l.id_lote)}"`,'secondary')}`;
+    const cal=l.calidad==='EN_INSPECCION'?`<div class="alm-acciones">${h.button('Liberar',`data-alm="calidad_liberar" data-lote="${h.esc(l.id_lote)}"`,'secondary')} ${h.button('Bloquear',`data-alm="calidad_bloquear" data-lote="${h.esc(l.id_lote)}"`,'secondary')}</div><small class="alm-nota">Decide Calidad (humano), no el agente.</small>`:'';
+    return `<tr><td>${h.esc(l.id_lote)}</td><td>${h.esc(nom(n,l.id_producto))}</td><td>${h.esc(l.almacen)}</td><td>${l.cajas}</td><td>${h.day(l.fecha_vencimiento)}</td><td>${est(h,l.calidad)}</td><td>${ubic}</td><td>${cal}</td></tr>`;});
+  return `<section class="card alm-bloque"><h2>Inventario y ubicaciones <small>Ubicar · decisión de Calidad</small></h2>
+    <label class="field alm-motivo-calidad"><span>Motivo del bloqueo (solo si Calidad bloquea un lote)</span><input type="text" maxlength="200" data-alm-motivo-calidad/></label>${tabla(['Lote','Producto','Almacén','Cajas','Vence','Calidad','Ubicación','Calidad (QM)'],lotes)}
+    <small class="alm-nota">Cada lote queda asociado a una ubicación. Solo se prepara lo que está liberado, vigente y ubicado.</small></section>`;
+}
+
+function faltantes(s,h,n,rol){
+  if(!s.faltantes.length)return '';
+  return `<section class="card alm-bloque"><h2>Faltantes escalados <small>WMS → Jefatura Comercial → cliente</small></h2>${s.faltantes.map(f=>{
+    const lin=f.lineas.map(l=>`${h.esc(nom(n,l.id_producto))}: indicadas ${l.indicadas}, preparadas ${l.preparadas}, faltan <b>${l.faltante}</b> (${h.esc(MOTIVOS[l.motivo]||l.motivo)})`).join('<br/>');
+    return `<article class="alm-faltante"><div class="alm-cab">${est(h,f.estado)} ${h.badge('Prioridad '+f.prioridad,f.prioridad==='ALTA'?'error':'warn')} <small>Plazo ${h.day(f.plazo)} · Responsable: ${h.esc(f.responsable)}</small></div>
+      <p>${lin}</p><p class="alm-nota">Recomendación del agente: <b>${f.recomendacion==='DESPACHO_PARCIAL'?'despacho parcial de lo preparado':'informar una nueva fecha'}</b>. La decisión no es del agente: la toma Jefatura Comercial y la acepta el cliente.</p>
+      ${f.opcion?`<p class="alm-nota">Opción aprobada: <b>${f.opcion==='PARCIAL'?'despacho parcial':'nueva fecha '+h.day(f.nueva_fecha)}</b>${f.comentario?` · ${h.esc(f.comentario)}`:''}</p>`:''}</article>`;}).join('')}</section>`;
+}
+
+function cargas(s,h,n){
+  if(!s.cargas.length)return `<section class="card alm-bloque"><h2>Carga autorizada <small>WMS → Transporte</small></h2><p class="alm-texto">Aún no hay cargas autorizadas. Se autoriza cuando una preparación queda completa o cuando se aprueba un despacho parcial.</p></section>`;
+  return `<section class="card alm-bloque"><h2>Carga autorizada <small>WMS → Transporte</small></h2>${s.cargas.map(c=>`<article class="alm-carga"><div class="alm-cab"><b>${h.esc(c.numero)}</b> ${est(h,c.estado)} <small>${h.day(c.fecha)}</small></div>
+    ${tabla(['Producto','Cajas','Lotes y ubicaciones'],c.lineas.map(l=>`<tr><td>${h.esc(nom(n,l.id_producto))}</td><td>${l.cajas}</td><td>${l.lotes.map(t=>`${h.esc(t.id_lote)} (${h.esc(t.id_ubicacion)}): ${t.cajas}`).join('<br/>')}</td></tr>`))}</article>`).join('')}
+    <small class="alm-nota">Esto es lo único que Transporte puede mover: cajas preparadas y autorizadas, con su lote y ubicación.</small></section>`;
+}
+
+function bitacora(s,h){
+  return `<section class="card alm-bloque"><h2>Datos que viajan entre sistemas <small>bitácora inmutable · correlación = ID de pedido</small></h2>
+    ${s.eventos.length?tabla(['Hora','Evento','Origen → destino','Versión','Estado','Resultado'],s.eventos.map(e=>`<tr><td>${hora(e.creado_en)}</td><td><b>${h.esc(e.tipo)}</b></td><td>${h.esc(e.origen)} → ${h.esc(e.destino)}</td><td>${e.version}</td><td>${h.esc(String(e.estado).replaceAll('_',' '))}</td><td>${h.esc(e.resultado)}</td></tr>`)):'<p class="alm-texto">Sin eventos todavía.</p>'}
+    <small class="alm-nota">Cada evento guarda identificador, origen, destino, tipo, versión, estado, resultado y fecha. Los duplicados se ignoran por su clave.</small></section>`;
+}
+
+export function vistaAlmacen(s,inv,h,n){
+  return `${h.head('📦','Agente de Almacén','Recibir, ubicar, preparar y confirmar. El agente valida y escala; las decisiones son de personas.')}
+  <section class="card alm-estado"><div><b>Pedido ${h.esc(s.pedido.id_pedido.slice(0,8).toUpperCase())}</b> ${h.esc(s.pedido.cliente?.razon_social||'')} ${h.badge(String(s.pedido.estado).replaceAll('_',' '),s.pedido.estado==='PREPARADO'?'success':'warn')}</div>
+    <div class="alm-siguiente"><span>Siguiente paso</span><strong>${h.esc(s.siguiente_paso)}</strong></div></section>
+  ${resumenProductos(s,h,n)}${ordenActiva(s,h,n)}${produccionPendiente(s,h,n)}${faltantes(s,h,n)}${inventario(inv,h,n)}${cargas(s,h,n)}${bitacora(s,h)}`;
+}
+
+/** Decisión de Jefatura Comercial sobre un faltante (se muestra en su bandeja). */
+export function faltanteJefatura(s,h,n){
+  const abiertos=(s?.faltantes||[]).filter(f=>f.estado==='ABIERTO');
+  if(!abiertos.length)return '';
+  return `<section class="card alm-bloque"><h2>Faltantes del almacén por decidir</h2>${abiertos.map(f=>`<article class="alm-faltante"><div class="alm-cab">${h.badge('Prioridad '+f.prioridad,f.prioridad==='ALTA'?'error':'warn')} <small>Plazo ${h.day(f.plazo)}</small></div>
+    <p>${f.lineas.map(l=>`${h.esc(nom(n,l.id_producto))}: faltan <b>${l.faltante}</b> de ${l.indicadas} (${h.esc(MOTIVOS[l.motivo]||l.motivo)})`).join('<br/>')}</p>
+    <p class="alm-nota">Recomendación del agente: ${f.recomendacion==='DESPACHO_PARCIAL'?'despacho parcial':'nueva fecha'}.</p>
+    <div class="alm-conf"><label class="field"><span>Opción</span><select data-alm-opcion="${h.esc(f.id)}"><option value="PARCIAL" ${f.recomendacion==='DESPACHO_PARCIAL'?'selected':''}>Despacho parcial</option><option value="NUEVA_FECHA" ${f.recomendacion==='NUEVA_FECHA'?'selected':''}>Nueva fecha</option></select></label>
+    <label class="field"><span>Nueva fecha</span><input type="date" data-alm-fecha="${h.esc(f.id)}"/></label>
+    <label class="field"><span>Comentario (obligatorio si rechazas)</span><input type="text" maxlength="200" data-alm-coment="${h.esc(f.id)}"/></label></div>
+    <div class="alm-acciones">${h.button('Aprobar opción',`data-alm="decidir_aprobar" data-falt="${h.esc(f.id)}"`,'primary')} ${h.button('Rechazar',`data-alm="decidir_rechazar" data-falt="${h.esc(f.id)}"`,'secondary')}</div></article>`).join('')}</section>`;
+}
+
+/** Respuesta del cliente a la alternativa aprobada por Jefatura (se muestra en Pedidos). */
+export function faltanteCliente(s,h,n){
+  const pend=(s?.faltantes||[]).filter(f=>f.estado==='APROBADO_JEFATURA');
+  if(!pend.length)return '';
+  return `<section class="card alm-bloque"><h2>Tu pedido tiene una alternativa por aceptar</h2>${pend.map(f=>`<article class="alm-faltante">
+    <p>${f.lineas.map(l=>`De ${h.esc(nom(n,l.id_producto))} no pudimos preparar ${l.faltante} cajas.`).join(' ')}</p>
+    <p><b>${f.opcion==='PARCIAL'?'Te proponemos despachar ahora lo que está preparado y programar el resto después.':`Te proponemos entregar el resto el ${h.day(f.nueva_fecha)}.`}</b></p>
+    <div class="alm-acciones">${h.button('Acepto',`data-alm="cliente_acepta" data-falt="${h.esc(f.id)}"`,'primary')} ${h.button('No acepto',`data-alm="cliente_rechaza" data-falt="${h.esc(f.id)}"`,'secondary')}</div></article>`).join('')}</section>`;
+}
