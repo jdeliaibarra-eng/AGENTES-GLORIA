@@ -87,7 +87,7 @@ function almacenView(){
 }
 const MENSAJES_ALM={
   generar_orden:r=>r.ya_existia?'La orden ya estaba registrada.':`Orden ${r.orden.numero} enviada al WMS.`,
-  recibir_produccion:r=>r.ya_procesado?'Esa recepción ya estaba registrada.':`Producción recibida en el lote ${r.lote}; queda en inspección.`,
+  recibir_produccion:r=>r.ya_procesado?'Esa recepción ya estaba registrada.':`Producción recibida en el lote ${r.lote}; queda en inspección.${r.diferencia?` Diferencia de ${r.diferencia} cajas: se escaló a Control de existencias.`:''}`,
   decidir_calidad:r=>r.calidad==='LIBERADO'?`Calidad liberó el lote ${r.lote}.`:`Calidad bloqueó el lote ${r.lote}.`,
   ubicar:r=>r.ya_procesado?'El lote ya estaba en esa ubicación.':`Lote ${r.id_lote} ubicado en ${r.id_ubicacion}.`,
   confirmar_preparacion:r=>r.faltante?'Preparación confirmada con faltante: se escaló a Jefatura Comercial.':`Preparación completa. Carga ${r.carga.numero} autorizada para Transporte.`,
@@ -100,7 +100,7 @@ async function accionAlmacen(el){
   const falt=el.dataset.falt,lote=el.dataset.lote;
   const mapa={
     generar_orden:['generar_orden',{}],
-    recibir_produccion:['recibir_produccion',{id_asignacion:el.dataset.asg,fecha_vencimiento:$v(`[data-alm-vence="${el.dataset.asg}"]`)}],
+    recibir_produccion:['recibir_produccion',{id_asignacion:el.dataset.asg,fecha_vencimiento:$v(`[data-alm-vence="${el.dataset.asg}"]`),cajas_recibidas:$v(`[data-alm-recib="${el.dataset.asg}"]`)}],
     calidad_liberar:['decidir_calidad',{id_lote:lote,decision:'LIBERAR'}],
     calidad_bloquear:['decidir_calidad',{id_lote:lote,decision:'BLOQUEAR',comentario:$v('[data-alm-motivo-calidad]')}],
     ubicar:['ubicar',{id_lote:lote,id_ubicacion:$v(`[data-alm-ubic="${lote}"]`)}],

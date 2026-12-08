@@ -51,3 +51,19 @@ Cada evento queda en `eventos_wms` (bitácora de **solo altas**, con trigger): i
 ## Instalación
 
 Ejecutar `sql/06_almacen_wms.sql` después de `01`–`05` (solo crea funciones; las tablas se crean por simulación al abrir «Agente de Almacén»). Pruebas: `npm test` (`tests/almacen.test.js`, con repositorio en memoria).
+
+## Iniciativa del agente (qué hace por sí mismo)
+
+El agente no solo responde a botones: propone y avisa. Sigue sin decidir lo de alto impacto (S5 lámina 26 y S11 «Alertas, agentes y límites»).
+
+| Qué hace | Cómo | Quién decide |
+|---|---|---|
+| Propone la ubicación de un lote (putaway) | Mismo almacén, con capacidad, primero donde ya hay ese producto, luego el mejor ajuste. Si no hay espacio, alerta `SIN_CAPACIDAD` | La persona confirma en el menú |
+| Alerta `LOTE_POR_VENCER` | Lote reservado y liberado que vence en 30 días o menos (ALTA si ≤ 7) | Jefatura de almacén |
+| Alerta `RIESGO_FALTANTE` | Lo liberado y ubicado hoy no cubre lo pendiente del pedido; indica la causa (sin ubicar, en producción, sin stock) | Jefatura Comercial |
+| Alerta `CALIDAD_PENDIENTE` | Lote recibido que lleva 1 día o más en inspección | Calidad |
+| Escala diferencias en recepción (`ALERTA_RECEPCION`) | El lote entra con las cajas realmente contadas; la diferencia con el plan va a la bitácora con evidencia, prioridad, plazo y responsable | Control de existencias (el agente no ajusta inventario) |
+
+Cada alerta lleva evento, evidencia, prioridad, plazo y responsable. Las alertas de la pantalla se calculan en cada consulta con el estado real, por eso no quedan desactualizadas; solo la diferencia de recepción se guarda en la bitácora, porque es un hecho que ocurre una vez.
+
+Supuestos propios (no están en las PPT): el umbral de 30 días, que 1 día en inspección ya es demora, el criterio de mejor ajuste para ubicar y que un sobrante de recepción queda como stock libre del lote sin sumarse a la reserva del pedido.

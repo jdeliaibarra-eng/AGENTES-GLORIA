@@ -10,7 +10,7 @@ const codigo=(v,nombre)=>{if(typeof v!=='string'||!CODIGO.test(v))falla(`${nombr
 // Solo se aceptan datos de negocio. El actor y el reloj los fija el servidor, no el navegador.
 const acciones={
   generar_orden:{args:x=>({id_pedido:id(x.id_pedido,'Pedido')}),run:generarOrden},
-  recibir_produccion:{args:x=>({id_pedido:id(x.id_pedido,'Pedido'),id_asignacion:Number(x.id_asignacion),fecha_vencimiento:x.fecha_vencimiento}),run:recibirProduccion},
+  recibir_produccion:{args:x=>({id_pedido:id(x.id_pedido,'Pedido'),id_asignacion:Number(x.id_asignacion),fecha_vencimiento:x.fecha_vencimiento,cajas_recibidas:x.cajas_recibidas}),run:recibirProduccion},
   decidir_calidad:{args:x=>({id_lote:codigo(x.id_lote,'Lote'),decision:x.decision,comentario:x.comentario}),run:decidirCalidad},
   ubicar:{args:x=>({id_lote:codigo(x.id_lote,'Lote'),id_ubicacion:codigo(x.id_ubicacion,'Ubicación')}),run:ubicarLote},
   confirmar_preparacion:{args:x=>({id_orden:id(x.id_orden,'Orden'),lineas:Array.isArray(x.lineas)?x.lineas.map(l=>({id_producto:codigo(l.id_producto,'Producto'),cajas:l.cajas,lotes:Array.isArray(l.lotes)?l.lotes.map(t=>({id_lote:String(t.id_lote||''),id_ubicacion:String(t.id_ubicacion||''),cajas:t.cajas})):undefined,motivo:l.motivo,detalle:l.detalle})):undefined}),run:confirmarPreparacion},

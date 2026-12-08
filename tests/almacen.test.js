@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {crearRepo,lote,UBICACIONES} from './repo_almacen.mjs';
-import {generarOrden,recibirProduccion,decidirCalidad,ubicarLote,confirmarPreparacion,decidirFaltante,responderFaltante,seguimientoAlmacen,situacion,repartirEnTareas,cargaPendiente} from '../lib/almacen.js';
+import {generarOrden,recibirProduccion,decidirCalidad,ubicarLote,confirmarPreparacion,decidirFaltante,responderFaltante,seguimientoAlmacen,situacion,repartirEnTareas,cargaPendiente,proponerUbicacion,alertasAlmacen,panelInventario} from '../lib/almacen.js';
 
 const HOY='2026-12-10';
 // Caso didáctico de S11: 100 cajas pedidas; el WMS prepara 90 y reporta la brecha de 10.
@@ -179,4 +179,65 @@ test('La bitácora conserva identificador, origen, destino, versión, estado y c
   for(const e of ev){assert.equal(e.id_pedido,id);assert.ok(e.estado&&e.resultado&&e.fecha_sim&&e.version>=1&&e.clave);}
   // La confirmación informa al ERP la cantidad efectivamente preparada (S11).
   assert.equal(ev[1].detalle.lineas[0].preparadas,100);
+});
+
+test('Putaway: el agente PROPONE la ubicación (mismo almacén, con capacidad, agrupa producto); la persona confirma',()=>{
+  const inv={ubicaciones:[{id_ubicacion:'A-01',almacen:'ALM-ATE',capacidad_cajas:100},{id_ubicacion:'A-02',almacen:'ALM-ATE',capacidad_cajas:100},{id_ubicacion:'F-01',almacen:'ALM-FRIO',capacidad_cajas:100}],
+    lotes:[{id_lote:'X',id_producto:'P1',almacen:'ALM-ATE',cajas:80,id_ubicacion:'A-01'},{id_lote:'Y',id_producto:'P2',almacen:'ALM-ATE',cajas:10,id_ubicacion:'A-02'}]};
+  const nuevo=(cajas,id_producto='P1',almacen='ALM-ATE')=>({id_lote:'N',id_producto,almacen,cajas});
+  assert.equal(proponerUbicacion(nuevo(15),inv).id_ubicacion,'A-01');                 // agrupa con su producto y cabe
+  assert.equal(proponerUbicacion(nuevo(30),inv).id_ubicacion,'A-02');                 // en A-01 no cabe: pasa a otra con capacidad
+  assert.equal(proponerUbicacion(nuevo(95),inv),null);                                // no hay espacio: se alerta, no se inventa
+  assert.equal(proponerUbicacion(nuevo(20,'P1','ALM-FRIO'),inv).id_ubicacion,'F-01'); // respeta el tipo de almacén
+});
+
+test('El panel de inventario trae la sugerencia solo para lotes sin ubicar',async()=>{
+  const {repo}=caso100();
+  const p=await panelInventario(repo);
+  assert.equal(p.lotes.every(l=>l.propuesta===null||!l.id_ubicacion),true);
+});
+
+test('Alertas proactivas: lote por vencer, riesgo de faltante y calidad pendiente (con responsable, plazo y prioridad)',async()=>{
+  const lotes=[lote('LOT-A','PRD-001',120,{vence:'2026-12-14'})];
+  const {repo,pedido}=crearRepo({lineas:[{id_producto:'PRD-001',cajas:100}],entregas:[{id_producto:'PRD-001',cajas:100,fecha:'2026-12-11',origen:'STOCK'}],lotes,ubicaciones:UBICACIONES,asignaciones:[]});
+  repo.reservar('LOT-A',70);
+  const s=await seguimientoAlmacen(repo,pedido.id_pedido,{fecha:HOY});
+  const tipos=s.alertas.map(a=>a.tipo);
+  assert.ok(tipos.includes('LOTE_POR_VENCER'));assert.ok(tipos.includes('RIESGO_FALTANTE'));
+  const vence=s.alertas.find(a=>a.tipo==='LOTE_POR_VENCER');
+  assert.equal(vence.prioridad,'ALTA');assert.equal(vence.evidencia.dias,4);assert.ok(vence.responsable&&vence.plazo);
+  const riesgo=s.alertas.find(a=>a.tipo==='RIESGO_FALTANTE');
+  assert.equal(riesgo.evidencia.por_preparar,70);assert.equal(riesgo.prioridad,'ALTA'); // entrega prometida mañana
+  assert.equal(s.alertas[0].prioridad,'ALTA'); // las más urgentes primero
+  assert.equal(repo.T.eventos_wms.length,0);   // avisar no cambia nada
+});
+
+test('Sin riesgo no hay ruido: pedido completo con lote vigente no genera alertas',async()=>{
+  const {repo,id}=caso100();
+  const s=await seguimientoAlmacen(repo,id,{fecha:HOY});
+  assert.deepEqual(s.alertas,[]);
+});
+
+test('Recepción con diferencia: el lote entra con lo contado y el agente escala a Control de existencias',async()=>{
+  const {repo,id}=caso100({reservado:60,produccion:true});
+  const hoy2='2026-12-16';
+  const rc=await recibirProduccion(repo,{id_pedido:id,id_asignacion:1,fecha_vencimiento:'2027-06-01',cajas_recibidas:35,fecha:hoy2});
+  assert.equal(rc.diferencia,-5);
+  assert.equal(repo.lotes.find(l=>l.id_lote===rc.lote).cajas,35);                    // lo realmente contado
+  const al=repo.T.eventos_wms.find(e=>e.tipo==='ALERTA_RECEPCION');
+  assert.equal(al.destino,'CONTROL_EXISTENCIAS');assert.equal(al.detalle.responsable,'Control de existencias');
+  assert.deepEqual([al.detalle.evidencia.esperadas,al.detalle.evidencia.recibidas],[40,35]);
+  assert.match(al.resultado,/no ajusta inventario/);
+  const dup=await recibirProduccion(repo,{id_pedido:id,id_asignacion:1,fecha_vencimiento:'2027-06-01',cajas_recibidas:35,fecha:hoy2});
+  assert.equal(dup.ya_procesado,true);assert.equal(repo.T.eventos_wms.filter(e=>e.tipo==='ALERTA_RECEPCION').length,1);
+});
+
+test('Recepción sin diferencia no genera alerta; sobrante queda como stock libre del lote',async()=>{
+  const a=caso100({reservado:60,produccion:true});
+  const r=await recibirProduccion(a.repo,{id_pedido:a.id,id_asignacion:1,fecha_vencimiento:'2027-06-01',fecha:'2026-12-16'});
+  assert.equal(r.diferencia,0);assert.equal(a.repo.T.eventos_wms.some(e=>e.tipo==='ALERTA_RECEPCION'),false);
+  const b=caso100({reservado:60,produccion:true});
+  const r2=await recibirProduccion(b.repo,{id_pedido:b.id,id_asignacion:1,fecha_vencimiento:'2027-06-01',cajas_recibidas:43,fecha:'2026-12-16'});
+  assert.equal(r2.diferencia,3);assert.equal(b.repo.lotes.find(l=>l.id_lote===r2.lote).cajas,43);
+  assert.equal(b.repo.T.recepciones_wms[0].cajas,40); // a la reserva del pedido solo van las 40 planificadas
 });
