@@ -52,7 +52,7 @@ test('Faltante: el agente recomienda y escala; decide Jefatura y acepta el clien
   assert.equal(repo.T.cargas_autorizadas.length,0); // falta el cliente
   const fin=await responderFaltante(repo,{id_faltante:r.faltante.id,aceptar:true,fecha:HOY});
   assert.equal(fin.faltante.estado,'RESUELTO');assert.equal(sumar(fin.carga.lineas.map(l=>l.cajas)),90);
-  assert.equal(repo.estado(),'EN_PREPARACION'); // aún quedan 10 por preparar
+  assert.equal(repo.estado(),'PREPARADO_PARCIAL'); // 90 autorizadas y saldo de 10: un hito por estado, el pedido no se reduce
   // Segundo ciclo: las 10 cajas pendientes generan una orden v2 y una segunda carga.
   const o2=await generarOrden(repo,{id_pedido:id,fecha:HOY});
   assert.equal(o2.orden.version,2);assert.equal(o2.orden.tareas[0].cajas,10);
@@ -108,7 +108,7 @@ test('Producción: se recibe con vencimiento, pasa por Calidad y se ubica antes 
   const {orden}=await generarOrden(repo,{id_pedido:id,fecha:HOY});
   assert.equal(orden.tareas[0].cajas,60); // solo lo que ya existe; las 40 dependen de producción
   const c=await confirmarPreparacion(repo,{id_orden:orden.id,lineas:todo(orden),fecha:HOY});
-  assert.equal(c.faltante,null);assert.equal(repo.estado(),'EN_PREPARACION'); // el pedido sigue incompleto
+  assert.equal(c.faltante,null);assert.equal(repo.estado(),'PREPARADO_PARCIAL'); // 60 preparadas; las 40 restantes dependen de producción
   let s=await seguimientoAlmacen(repo,id,{fecha:HOY});
   assert.match(s.siguiente_paso,/Esperando producción/);
   await assert.rejects(()=>recibirProduccion(repo,{id_pedido:id,id_asignacion:1,fecha_vencimiento:'2027-06-01',fecha:HOY}),/aún no se puede recibir/);
@@ -240,4 +240,38 @@ test('Recepción sin diferencia no genera alerta; sobrante queda como stock libr
   const r2=await recibirProduccion(b.repo,{id_pedido:b.id,id_asignacion:1,fecha_vencimiento:'2027-06-01',cajas_recibidas:43,fecha:'2026-12-16'});
   assert.equal(r2.diferencia,3);assert.equal(b.repo.lotes.find(l=>l.id_lote===r2.lote).cajas,43);
   assert.equal(b.repo.T.recepciones_wms[0].cajas,40); // a la reserva del pedido solo van las 40 planificadas
+});
+
+test('Estados: EN_PREPARACION no es PREPARADO_PARCIAL; el saldo se conserva y la orden v2 no borra el avance',async()=>{
+  const {repo,id}=caso100({reservado:60,produccion:true});
+  const {orden}=await generarOrden(repo,{id_pedido:id,fecha:HOY});
+  assert.equal(repo.estado(),'EN_PREPARACION');                         // orden abierta, nada confirmado
+  await confirmarPreparacion(repo,{id_orden:orden.id,lineas:todo(orden),fecha:HOY});
+  assert.equal(repo.estado(),'PREPARADO_PARCIAL');
+  const s=await seguimientoAlmacen(repo,id,{fecha:HOY});
+  assert.deepEqual(s.saldo.map(x=>[x.id_producto,x.cajas,x.en_produccion]),[['PRD-001',40,40]]); // saldo = pedido − autorizado
+  assert.equal(s.pedido.total_cajas,100);                               // el pedido no se reduce (S7, caso Andina)
+  const hoy2='2026-12-16';
+  const rc=await recibirProduccion(repo,{id_pedido:id,id_asignacion:1,fecha_vencimiento:'2027-06-01',fecha:hoy2});
+  await decidirCalidad(repo,{id_lote:rc.lote,decision:'LIBERAR',fecha:hoy2});await ubicarLote(repo,{id_lote:rc.lote,id_ubicacion:'A-01',fecha:hoy2});
+  const o2=await generarOrden(repo,{id_pedido:id,fecha:hoy2});
+  assert.equal(repo.estado(),'PREPARADO_PARCIAL');                      // abrir otra orden conserva el avance
+  await confirmarPreparacion(repo,{id_orden:o2.orden.id,lineas:todo(o2.orden),fecha:hoy2});
+  assert.equal(repo.estado(),'PREPARADO');
+});
+
+test('Alerta por fecha: la producción que llega ANTES de la entrega no es riesgo; si llega DESPUÉS, sí',async()=>{
+  const armar=(fechaEntrega2)=>{
+    const {repo,pedido}=crearRepo({lineas:[{id_producto:'PRD-001',cajas:100}],
+      entregas:[{id_producto:'PRD-001',cajas:50,fecha:'2026-12-11',origen:'STOCK'},{id_producto:'PRD-001',cajas:50,fecha:fechaEntrega2,origen:'PRODUCCION'}],
+      lotes:[lote('LOT-A','PRD-001',120)],ubicaciones:UBICACIONES,
+      asignaciones:[{id_pedido:'x',id_plan:'PL-1',id_producto:'PRD-001',tipo:'UHT',cajas:50,estado:'CONDICIONAL',fecha_disponibilidad:'2026-12-15'}]});
+    repo.reservar('LOT-A',50);return {repo,id:pedido.id_pedido};
+  };
+  const ok=armar('2026-12-16');
+  assert.deepEqual((await seguimientoAlmacen(ok.repo,ok.id,{fecha:HOY})).alertas.filter(a=>a.tipo==='RIESGO_FALTANTE'),[]); // lo planificado a tiempo no alerta
+  const tarde=armar('2026-12-14');                                                                                           // producción disponible el 15, entrega el 14
+  const al=(await seguimientoAlmacen(tarde.repo,tarde.id,{fecha:HOY})).alertas.find(a=>a.tipo==='RIESGO_FALTANTE');
+  assert.equal(al.plazo,'2026-12-14');assert.equal(al.evidencia.requeridas_a_esa_fecha,100);assert.equal(al.evidencia.cubiertas,50);
+  assert.match(al.mensaje,/llegan después/);assert.match(al.responsable,/Planeamiento/);
 });

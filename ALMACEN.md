@@ -67,3 +67,20 @@ El agente no solo responde a botones: propone y avisa. Sigue sin decidir lo de a
 Cada alerta lleva evento, evidencia, prioridad, plazo y responsable. Las alertas de la pantalla se calculan en cada consulta con el estado real, por eso no quedan desactualizadas; solo la diferencia de recepción se guarda en la bitácora, porque es un hecho que ocurre una vez.
 
 Supuestos propios (no están en las PPT): el umbral de 30 días, que 1 día en inspección ya es demora, el criterio de mejor ajuste para ubicar y que un sobrante de recepción queda como stock libre del lote sin sumarse a la reserva del pedido.
+
+## Estados del pedido en el almacén y saldo
+
+Un estado por hito, porque la S11 (trazabilidad del pedido T-041) separa preparación, despacho y entrega, y la S7 (caso Andina) pide conservar el saldo en vez de reducir el pedido.
+
+| Estado | Cuándo |
+|---|---|
+| `EN_PREPARACION` | Hay una orden abierta y todavía no se ha confirmado ninguna caja |
+| `PREPARADO_PARCIAL` | Se autorizó una parte para Transporte y queda saldo por cumplir |
+| `PREPARADO` | Todo el pedido está preparado y autorizado |
+
+Despachado y entregado (total o parcial) pertenecen a Transporte (siguiente rama). Los nombres de los estados son decisión propia; las PPT no los fijan.
+La pantalla muestra el «saldo pendiente» (pedido − autorizado, con lo que está en producción) y abrir una segunda orden no borra el avance.
+
+## Alerta de riesgo de faltante por fecha
+
+Para cada fecha de entrega del pedido, el agente compara lo acumulado que debe entregarse contra lo ya preparado, lo listo para preparar, lo pendiente de ubicar y la producción que llega **a más tardar ese día**. Una producción planificada que llega a tiempo no genera alerta; si llega después, avisa a Jefatura Comercial y Planeamiento antes de preparar. Supuesto propio: lo pendiente de ubicar cuenta como cubierto (es una tarea operativa, no un faltante).

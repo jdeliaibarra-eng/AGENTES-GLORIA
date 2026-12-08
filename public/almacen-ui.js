@@ -21,10 +21,16 @@ function alertas(s,h){
     <p>${h.esc(x.mensaje)}</p></article>`).join('')}<small class="alm-nota">El agente avisa antes de que ocurra el problema. No corrige nada por su cuenta: la decisión es de la persona responsable.</small></section>`;
 }
 
+function saldoPendiente(s,h,n){
+  const sal=(s.saldo||[]).filter(x=>s.pedido.estado==='PREPARADO_PARCIAL'&&x.cajas>0);
+  if(!sal.length)return '';
+  return `<div class="notice" style="margin-top:10px"><b>Saldo pendiente.</b> El pedido no se reduce: lo ya preparado sigue su camino y el resto se conserva por cumplir. ${sal.map(x=>`${h.esc(nom(n,x.id_producto))}: ${x.cajas} cajas${x.en_produccion?` (${x.en_produccion} en producción)`:''}`).join('; ')}.</div>`;
+}
+
 function resumenProductos(s,h,n){
   return `<section class="card alm-bloque"><h2>Pedido por producto</h2>${tabla(['Producto','Solicitadas','Por preparar','En producción','Preparadas','Autorizadas','Faltan'],
     s.resumen.map(r=>`<tr><td>${h.esc(nom(n,r.id_producto))}</td><td>${r.solicitadas}</td><td>${r.por_preparar}${r.sin_ubicar?` <small class="alm-aviso">(+${r.sin_ubicar} sin ubicar)</small>`:''}</td><td>${r.en_produccion}</td><td>${r.preparadas}</td><td>${r.autorizadas}</td><td>${r.faltan?`<b>${r.faltan}</b>`:'0'}</td></tr>`))}
-    <small class="alm-nota">Autorizadas = cajas que ya pueden pasar a Transporte. Faltan = solicitadas − autorizadas.</small></section>`;
+    <small class="alm-nota">Autorizadas = cajas que ya pueden pasar a Transporte. Faltan = solicitadas − autorizadas.</small>${saldoPendiente(s,h,n)}</section>`;
 }
 
 function ordenActiva(s,h,n){
