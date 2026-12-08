@@ -75,6 +75,19 @@ test('Nueva fecha o rechazo: no se autoriza carga y queda en gestión manual',as
   assert.equal(s.tiene_carga,false);assert.ok(s.eventos.some(e=>e.tipo==='RESPUESTA_CLIENTE'));
 });
 
+test('El operario confirma por tarea de picking (lote y ubicación) y el agente valida cada una',async()=>{
+  const {repo,id}=caso100();
+  const {orden}=await generarOrden(repo,{id_pedido:id,fecha:HOY});
+  const t=orden.tareas[0];
+  const conf=lotes=>confirmarPreparacion(repo,{id_orden:orden.id,lineas:[{id_producto:'PRD-001',lotes,motivo:'DANADA'}],fecha:HOY});
+  await assert.rejects(()=>conf([]),/Falta confirmar la tarea/);
+  await assert.rejects(()=>conf([{id_lote:t.id_lote,id_ubicacion:'Z-99',cajas:t.cajas}]),/Falta confirmar la tarea/);
+  await assert.rejects(()=>conf([{id_lote:t.id_lote,id_ubicacion:t.id_ubicacion,cajas:t.cajas+1}]),/entre 0 y/);
+  const r=await conf([{id_lote:t.id_lote,id_ubicacion:t.id_ubicacion,cajas:t.cajas-10}]);
+  assert.equal(r.confirmacion.lineas[0].preparadas,90);assert.equal(r.faltante.lineas[0].faltante,10);
+  assert.deepEqual(r.confirmacion.lineas[0].lotes,[{id_lote:t.id_lote,id_ubicacion:t.id_ubicacion,indicadas:t.cajas,preparadas:90}]);
+});
+
 test('Controles de la confirmación: cantidades, motivo y productos',async()=>{
   const {repo,id}=caso100();
   const {orden}=await generarOrden(repo,{id_pedido:id,fecha:HOY});

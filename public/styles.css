@@ -32,3 +32,5 @@ body.modo-cliente .top-tabs{visibility:hidden}
 .alm-cab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
 .alm-motivo-calidad{max-width:380px;margin-bottom:10px}
 @media (max-width:900px){.alm-fila-conf{grid-template-columns:1fr}}
+.alm-ubic{display:inline-block;min-width:56px;padding:4px 10px;border-radius:8px;background:#e8f0fe;color:#0b3d91;font-weight:700;font-size:1.05rem;text-align:center}
+[data-alm-tarea]{width:90px}

@@ -26,16 +26,19 @@ function ordenActiva(s,h,n){
       <p class="alm-texto">${puede?`Hay ${s.tareas_pendientes.reduce((t,x)=>t+x.cajas,0)} cajas listas para preparar (lotes liberados, vigentes y ubicados).`:h.esc(s.siguiente_paso)}</p>
       ${puede?`<div class="alm-acciones">${h.button('Enviar orden de preparación al WMS',`data-alm="generar_orden"`,'primary')}</div><small class="alm-nota">Actor: ERP. La orden queda registrada una sola vez (clave de idempotencia).</small>`:''}</section>`;
   }
-  const filas=o.tareas.map(t=>`<tr><td>${h.esc(nom(n,t.id_producto))}</td><td>${h.esc(t.id_lote)}</td><td><b>${h.esc(t.id_ubicacion)}</b></td><td>${t.cajas}</td><td>${h.day(t.fecha_vencimiento)}</td></tr>`);
-  const entradas=o.lineas.map(l=>`<div class="alm-fila-conf"><label class="field"><span>${h.esc(nom(n,l.id_producto))} · indicadas ${l.a_preparar}</span>
-      <input type="number" min="0" max="${l.a_preparar}" step="1" value="${l.a_preparar}" data-alm-prep="${h.esc(l.id_producto)}" data-max="${l.a_preparar}" aria-label="Cajas preparadas de ${h.esc(nom(n,l.id_producto))}"/></label>
-      <label class="field"><span>Motivo si faltan</span><select data-alm-motivo="${h.esc(l.id_producto)}"><option value="">—</option>${Object.entries(MOTIVOS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
+  // Lista de picking para el operario: recorre el almacén por ubicación (A-01, A-02, F-01…) y confirma cada tarea.
+  const tareas=[...o.tareas].sort((x,y)=>String(x.id_ubicacion).localeCompare(String(y.id_ubicacion),'es',{numeric:true})||String(x.id_lote).localeCompare(String(y.id_lote)));
+  const filas=tareas.map(t=>`<tr><td><span class="alm-ubic">${h.esc(t.id_ubicacion)}</span></td><td>${h.esc(nom(n,t.id_producto))}</td><td>${h.esc(t.id_lote)}</td><td>${h.day(t.fecha_vencimiento)}</td><td><b>${t.cajas}</b></td>
+    <td><input type="number" min="0" max="${t.cajas}" step="1" value="${t.cajas}" data-alm-tarea data-prod="${h.esc(t.id_producto)}" data-lote="${h.esc(t.id_lote)}" data-ubic="${h.esc(t.id_ubicacion)}" aria-label="Cajas preparadas de ${h.esc(t.id_lote)} en ${h.esc(t.id_ubicacion)}"/></td></tr>`);
+  const productos=o.lineas.map(l=>`<div class="alm-fila-conf"><label class="field"><span>${h.esc(nom(n,l.id_producto))} · indicadas ${l.a_preparar}</span>
+      <input type="hidden" data-alm-prep="${h.esc(l.id_producto)}" value="${l.a_preparar}"/></label>
+      <label class="field"><span>Motivo si faltan cajas</span><select data-alm-motivo="${h.esc(l.id_producto)}"><option value="">—</option>${Object.entries(MOTIVOS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
       <label class="field"><span>Detalle (solo «Otro»)</span><input type="text" maxlength="200" data-alm-detalle="${h.esc(l.id_producto)}"/></label></div>`).join('');
-  return `<section class="card alm-bloque"><h2>Preparar y confirmar <small>${h.esc(o.numero)} · versión ${o.version}</small></h2>
-    <p class="alm-texto">Tarea de picking: qué recoger, cuánto y de qué ubicación (primero el lote que vence antes).</p>
-    ${tabla(['Producto','Lote','Ubicación','Cajas a recoger','Vence'],filas)}
-    <h3>Confirmación del operario</h3><p class="alm-nota">Registra las cajas realmente preparadas. Si son menos que las indicadas, elige el motivo: el agente no decide qué hacer, escala el faltante.</p>
-    <div class="alm-conf">${entradas}</div>
+  return `<section class="card alm-bloque"><h2>Tareas de picking <small>${h.esc(o.numero)} · versión ${o.version}</small></h2>
+    <p class="alm-texto">Qué recoger y de dónde, ordenado por ubicación. Dentro de un producto sale primero el lote que vence antes.</p>
+    ${tabla(['Ubicación','Producto','Lote','Vence','Cajas a recoger','Cajas preparadas'],filas)}
+    <h3>Confirmación del operario</h3><p class="alm-nota">Anota en cada tarea las cajas que realmente recogiste. Si son menos que las indicadas, elige el motivo: el agente no decide qué hacer, escala el faltante.</p>
+    <div class="alm-conf">${productos}</div>
     <div class="alm-acciones">${h.button('Confirmar preparación',`data-alm="confirmar_preparacion" data-orden="${h.esc(o.id)}"`,'primary')}</div></section>`;
 }
 
@@ -88,7 +91,7 @@ export function vistaAlmacen(s,inv,h,n){
   return `${h.head('📦','Agente de Almacén','Recibir, ubicar, preparar y confirmar. El agente valida y escala; las decisiones son de personas.')}
   <section class="card alm-estado"><div><b>Pedido ${h.esc(s.pedido.id_pedido.slice(0,8).toUpperCase())}</b> ${h.esc(s.pedido.cliente?.razon_social||'')} ${h.badge(String(s.pedido.estado).replaceAll('_',' '),s.pedido.estado==='PREPARADO'?'success':'warn')}</div>
     <div class="alm-siguiente"><span>Siguiente paso</span><strong>${h.esc(s.siguiente_paso)}</strong></div></section>
-  ${resumenProductos(s,h,n)}${ordenActiva(s,h,n)}${produccionPendiente(s,h,n)}${faltantes(s,h,n)}${inventario(inv,h,n)}${cargas(s,h,n)}${bitacora(s,h)}`;
+  ${ordenActiva(s,h,n)}${resumenProductos(s,h,n)}${produccionPendiente(s,h,n)}${faltantes(s,h,n)}${inventario(inv,h,n)}${cargas(s,h,n)}${bitacora(s,h)}`;
 }
 
 /** Decisión de Jefatura Comercial sobre un faltante (se muestra en su bandeja). */

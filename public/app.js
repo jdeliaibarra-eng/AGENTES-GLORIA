@@ -104,7 +104,7 @@ async function accionAlmacen(el){
     calidad_liberar:['decidir_calidad',{id_lote:lote,decision:'LIBERAR'}],
     calidad_bloquear:['decidir_calidad',{id_lote:lote,decision:'BLOQUEAR',comentario:$v('[data-alm-motivo-calidad]')}],
     ubicar:['ubicar',{id_lote:lote,id_ubicacion:$v(`[data-alm-ubic="${lote}"]`)}],
-    confirmar_preparacion:['confirmar_preparacion',{id_orden:el.dataset.orden,lineas:$$('[data-alm-prep]').map(i=>{const id=i.dataset.almPrep;return {id_producto:id,cajas:i.value===''?NaN:Number(i.value),motivo:$v(`[data-alm-motivo="${id}"]`)||undefined,detalle:$v(`[data-alm-detalle="${id}"]`)||undefined};})}],
+    confirmar_preparacion:['confirmar_preparacion',{id_orden:el.dataset.orden,lineas:$$('[data-alm-prep]').map(i=>{const id=i.dataset.almPrep;return {id_producto:id,lotes:$$('[data-alm-tarea]').filter(t=>t.dataset.prod===id).map(t=>({id_lote:t.dataset.lote,id_ubicacion:t.dataset.ubic,cajas:t.value===''?NaN:Number(t.value)})),motivo:$v(`[data-alm-motivo="${id}"]`)||undefined,detalle:$v(`[data-alm-detalle="${id}"]`)||undefined};})}],
     decidir_aprobar:['decidir_faltante',{id_faltante:falt,decision:'APROBAR',opcion:$v(`[data-alm-opcion="${falt}"]`),nueva_fecha:$v(`[data-alm-fecha="${falt}"]`)||undefined,comentario:$v(`[data-alm-coment="${falt}"]`)}],
     decidir_rechazar:['decidir_faltante',{id_faltante:falt,decision:'RECHAZAR',comentario:$v(`[data-alm-coment="${falt}"]`)}],
     cliente_acepta:['responder_faltante',{id_faltante:falt,aceptar:true}],
