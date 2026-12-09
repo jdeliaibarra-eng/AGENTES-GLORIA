@@ -105,6 +105,22 @@ function reprogramaciones(s,h){
     <small class="alm-nota">La promesa original se conserva: el indicador de servicio mide contra la fecha vigente y contra la original.</small></section>`;
 }
 
+function guiaDetalle(g,h,n){
+  if(!g)return '';
+  return `<details class="alm-reprog"><summary>Guía de remisión <b>${h.esc(g.numero)}</b> ${h.badge(String(g.estado).replaceAll('_',' ').toLowerCase(),g.estado==='ENTREGADA'?'success':g.estado==='EMITIDA'?'neutral':'warn')}</summary>
+    <p class="alm-nota">Remitente: ${h.esc(g.remitente)} · Destinatario: ${h.esc(g.destinatario?.razon_social||'')}${g.destinatario?.ruc?` (RUC ${h.esc(g.destinatario.ruc)})`:''}, ${h.esc(g.destinatario?.direccion||'')}${g.destinatario?.distrito?`, ${h.esc(g.destinatario.distrito)}`:''}<br/>
+    Punto de partida: ${h.esc(g.punto_partida||'')} · Vehículo ${h.esc(g.vehiculo?.id_vehiculo||'')} ${h.esc(g.vehiculo?.placa||'')} · Conductor ${h.esc(g.conductor)} · Traslado ${h.day(g.fecha_traslado)} ${h.esc(g.hora_salida)}<br/>
+    Viaje ${h.esc(g.numero_viaje)} · Carga ${h.esc(g.numero_carga||'')} · Orden de preparación ${h.esc(g.numero_orden_preparacion||'')}</p>
+    ${tabla(['Producto','Lote','Vence','Almacén','Ubicación','Cajas'],g.lineas.map(l=>`<tr><td>${h.esc(nom(n,l.id_producto))}</td><td>${h.esc(l.id_lote)}</td><td>${l.fecha_vencimiento?h.day(l.fecha_vencimiento):''}</td><td>${h.esc(l.almacen||'')}</td><td>${h.esc(l.id_ubicacion||'')}</td><td>${l.cajas}</td></tr>`))}</details>`;
+}
+
+function trazabilidad(s,h){
+  if(!s.trazabilidad.length)return '';
+  return `<section class="card alm-bloque"><h2>Trazabilidad <small>del pedido a la entrega · correlación = ID de pedido</small></h2>
+    ${tabla(['Pedido','Orden de preparación','Carga','Viaje','Guía de remisión','Lotes','Salida','Entrega'],s.trazabilidad.map(t=>`<tr><td>${h.esc(t.id_pedido.slice(0,8).toUpperCase())}</td><td>${h.esc(t.orden_preparacion||'—')}</td><td>${h.esc(t.carga||'—')}</td><td>${h.esc(t.viaje)}${t.version>1?` v${t.version}`:''}</td><td>${h.esc(t.guia||'—')}</td><td>${h.esc(t.lotes.join(', '))}</td><td>${h.esc(t.salida||'—')}</td><td>${h.esc(t.entrega||'—')}</td></tr>`))}
+    <small class="alm-nota">Cada hito deja un identificador consultable. La guía de remisión se emite al confirmar el despacho y viaja con la carga; la constancia de entrega la referencia.</small></section>`;
+}
+
 function viajes(s,h,n){
   if(!s.viajes.length)return '';
   return `<section class="card alm-bloque"><h2>Viajes <small>un viaje por carga y por requisito de transporte</small></h2>${s.viajes.map(v=>`<article class="alm-faltante">
@@ -112,7 +128,7 @@ function viajes(s,h,n){
     <p>${v.lineas.map(l=>`${h.esc(nom(n,l.id_producto))}: ${l.cajas} cajas (${l.lotes.map(t=>`${h.esc(t.id_lote)} · ${h.esc(t.id_ubicacion||'')}`).join(', ')})`).join('<br/>')}</p>
     <p class="alm-nota">Destino: ${h.esc(v.destino?.cliente||'')} · ${h.esc(v.destino?.direccion||'')}${v.destino?.distrito?`, ${h.esc(v.destino.distrito)}`:''}</p>
     ${v.lecturas.length?`<p class="alm-nota">Temperatura: ${v.lecturas.map(l=>`${h.esc(l.hora)} ${l.valor} °C ${l.estado==='FUERA_DE_RANGO'?'⚠':'✓'}`).join(' · ')}</p>`:''}
-    ${v.fecha_vigente&&v.fecha_prometida&&v.fecha_vigente!==v.fecha_prometida?`<p class="alm-nota">Versión ${v.version} · fecha vigente ${h.day(v.fecha_vigente)} (promesa original ${h.day(v.fecha_prometida)})</p>`:''}${v.constancia?`<div class="notice ${v.constancia.completa?'success':'warn'}"><b>Constancia de entrega.</b> Recibió ${h.esc(v.constancia.receptor)} a las ${h.esc(v.constancia.hora)}: ${v.constancia.lineas.map(l=>`${h.esc(nom(n,l.id_producto))} ${l.recibidas}/${l.despachadas}`).join(', ')}.${v.constancia.observacion?` Observación: ${h.esc(v.constancia.observacion)}.`:''}</div>`:accionesViaje(v,h,n)}${v.constancia?'':reprogramar(v,h)}</article>`).join('')}</section>`;
+    ${guiaDetalle(v.guia,h,n)}${v.fecha_vigente&&v.fecha_prometida&&v.fecha_vigente!==v.fecha_prometida?`<p class="alm-nota">Versión ${v.version} · fecha vigente ${h.day(v.fecha_vigente)} (promesa original ${h.day(v.fecha_prometida)})</p>`:''}${v.constancia?`<div class="notice ${v.constancia.completa?'success':'warn'}"><b>Constancia de entrega.</b> ${v.constancia.numero_guia?`Guía ${h.esc(v.constancia.numero_guia)}. `:''}Recibió ${h.esc(v.constancia.receptor)} a las ${h.esc(v.constancia.hora)}: ${v.constancia.lineas.map(l=>`${h.esc(nom(n,l.id_producto))} ${l.recibidas}/${l.despachadas}`).join(', ')}.${v.constancia.observacion?` Observación: ${h.esc(v.constancia.observacion)}.`:''}</div>`:accionesViaje(v,h,n)}${v.constancia?'':reprogramar(v,h)}</article>`).join('')}</section>`;
 }
 
 function flota(s,h){
@@ -137,5 +153,5 @@ export function vistaTransporte(s,h,n){
   return `${h.head('🚚','Agente de Transporte','Planificar vehículo y horario, despachar, seguir el viaje y registrar la constancia de entrega.')}
   <section class="card alm-estado"><div><b>Pedido ${h.esc(s.pedido.id_pedido.slice(0,8).toUpperCase())}</b> ${h.esc(s.pedido.cliente?.razon_social||'')} ${h.badge(String(s.pedido.estado).replaceAll('_',' '),s.pedido.estado==='ENTREGADO'?'success':'warn')}</div>
     <div class="alm-siguiente"><span>Siguiente paso</span><strong>${h.esc(s.siguiente_paso)}</strong></div></section>
-  ${alertas(s,h)}${porRecibir(s,h)}${viajes(s,h,n)}${reprogramaciones(s,h)}${incidentes(s,h)}${indicador(s,h)}${flota(s,h)}${bitacora(s,h)}`;
+  ${alertas(s,h)}${porRecibir(s,h)}${viajes(s,h,n)}${reprogramaciones(s,h)}${incidentes(s,h)}${trazabilidad(s,h)}${indicador(s,h)}${flota(s,h)}${bitacora(s,h)}`;
 }

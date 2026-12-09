@@ -34,6 +34,18 @@ BEGIN
     tipo text NOT NULL CHECK (tipo IN ('ACCIDENTE','BLOQUEO','AVERIA')), descripcion text NOT NULL, demora_min integer NOT NULL CHECK (demora_min>=0),
     inoperable boolean NOT NULL, hora text NOT NULL, eta_prevista text, estado text NOT NULL DEFAULT 'ABIERTO', opcion text, id_vehiculo_reemplazo text,
     eta_nueva text, comentario text, decidido_por text, creado_en timestamptz NOT NULL DEFAULT clock_timestamp(), decidido_en timestamptz)$q$,v_sc);
+  -- Guía de remisión: documento de transporte que se emite al confirmar el despacho. Guarda la cadena de identificadores
+  -- (pedido, orden de preparación, carga, viaje) y el detalle por lote que viaja con la mercadería. El número es único.
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.guias_remision (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), numero text NOT NULL UNIQUE, id_orden uuid NOT NULL UNIQUE, id_pedido uuid NOT NULL,
+    id_carga uuid NOT NULL, numero_viaje text NOT NULL, numero_carga text, numero_orden_preparacion text, remitente text NOT NULL,
+    destinatario jsonb NOT NULL, punto_partida text, vehiculo jsonb NOT NULL, conductor text NOT NULL, fecha_traslado date NOT NULL,
+    hora_salida text NOT NULL, lineas jsonb NOT NULL, cajas integer NOT NULL, estado text NOT NULL DEFAULT 'EMITIDA',
+    creado_en timestamptz NOT NULL DEFAULT clock_timestamp())$q$,v_sc);
+  -- Simulaciones que ya tenían la constancia: se le agrega la referencia a la guía (las nuevas la traen en su CREATE).
+  IF to_regclass(format('%I.constancias_entrega',v_sc)) IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE %I.constancias_entrega ADD COLUMN IF NOT EXISTS numero_guia text',v_sc);
+  END IF;
   -- Marcador de instalación completa: la última tabla de la primera versión. Si ya existe, no se reinicia nada de esta sesión.
   IF to_regclass(format('%I.eventos_tms',v_sc)) IS NOT NULL THEN
     RETURN;
@@ -63,7 +75,7 @@ BEGIN
   -- Constancia de entrega: receptor, cantidad recibida, observación y resultado frente a la promesa (entrega completa y a tiempo).
   EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.constancias_entrega (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_orden uuid NOT NULL UNIQUE, id_pedido uuid NOT NULL, receptor text NOT NULL,
-    lineas jsonb NOT NULL, observacion text, hora text, fecha date NOT NULL, completa boolean NOT NULL, a_tiempo boolean NOT NULL,
+    lineas jsonb NOT NULL, observacion text, hora text, numero_guia text, fecha date NOT NULL, completa boolean NOT NULL, a_tiempo boolean NOT NULL,
     cumple_promesa_vigente boolean NOT NULL, cumple_pedido_original boolean NOT NULL, registrada_por text NOT NULL,
     creado_en timestamptz NOT NULL DEFAULT clock_timestamp())$q$,v_sc);
 

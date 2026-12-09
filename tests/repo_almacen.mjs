@@ -11,7 +11,7 @@ export const FLOTA=[
   {id_vehiculo:'VEH-04',placa:'FRI-202',tipo:'REFRIGERADO',capacidad_cajas:80,conductor:'Conductor D',estado:'DISPONIBLE'},
   {id_vehiculo:'VEH-05',placa:'ABC-105',tipo:'SECO',capacidad_cajas:600,conductor:'Conductor E',estado:'MANTENIMIENTO'}];
 export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],estado='REGISTRADO',flota:flotaInicial=FLOTA}={}){
-  const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[],reprogramaciones:[],incidentes_ruta:[]};
+  const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[],reprogramaciones:[],incidentes_ruta:[],guias_remision:[]};
   const flota=clon(flotaInicial);
   const pedido={id_pedido:uid(),id_cliente:'CLI-1',estado,entregas:entregas||[],lineas:lineas||[],cliente:{razon_social:'La Alameda',direccion:'Av. Prueba 123',distrito:'Comas'}};
   const reservas=[];
@@ -35,7 +35,7 @@ export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],est
     async recepcionDeLote(id){return clon(T.recepciones_wms.find(r=>r.id_lote===id))||null;},
     async eventoPorClave(clave){return clon(T.eventos_wms.find(e=>e.clave===clave))||null;},
     async insertar(t,fila){
-      if(['eventos_wms','eventos_tms','ordenes_transporte'].includes(t)&&fila.clave&&T[t].some(e=>e.clave===fila.clave))throw Object.assign(new Error('duplicado'),{code:'23505'});
+      if(['eventos_wms','eventos_tms','ordenes_transporte','guias_remision'].includes(t)&&fila.clave&&T[t].some(e=>e.clave===fila.clave))throw Object.assign(new Error('duplicado'),{code:'23505'});
       const f={id:uid(),creado_en:new Date(++seq*1000).toISOString(),...clon(fila)};T[t].push(f);return clon(f);
     },
     async actualizar(t,id,cambios){const f=T[t].find(x=>x.id===id);Object.assign(f,clon(cambios));return clon(f);},
@@ -64,6 +64,8 @@ export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],est
     async incidentes(id){return clon(T.incidentes_ruta.filter(x=>x.id_pedido===id));},
     async incidente(id){return clon(T.incidentes_ruta.find(x=>x.id===id))||null;},
     async marcarVehiculo(id,e){flota.find(v=>v.id_vehiculo===id).estado=e;},
+    async guias(id){return clon(T.guias_remision.filter(x=>x.id_pedido===id));},
+    async siguienteNumeroGuia(){return T.guias_remision.length+1;},
     async eventosTms(id){return clon(T.eventos_tms.filter(x=>x.id_pedido===id));},
     async eventoTmsPorClave(c){return clon(T.eventos_tms.find(e=>e.clave===c))||null;}
   };

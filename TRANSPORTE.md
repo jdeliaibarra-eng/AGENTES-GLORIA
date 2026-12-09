@@ -16,6 +16,16 @@ Pantalla: pestaña **Transporte** (personal de Gloria).
 Estados del pedido por hito: `PREPARADO_PARCIAL` → `PREPARADO` → `DESPACHADO_PARCIAL` → `DESPACHADO` → `ENTREGADO_PARCIAL` → `ENTREGADO`.
 `ENTREGADO_PARCIAL` también significa «hay saldo por entregar»: el pedido no se reduce, se conserva el resto.
 
+## Guía de remisión y trazabilidad
+
+Al **confirmar el despacho** se emite la guía de remisión (tabla `guias_remision`, una por viaje, número único `T001-00000001`). Es el documento que viaja con la carga:
+- Cadena de identificadores: ID de pedido → orden de preparación (`OPR-…`) → carga (`CAR-…`) → viaje (`VIA-…`) → guía.
+- Remitente, destinatario (razón social, RUC, dirección), punto de partida, vehículo y placa, conductor, fecha y hora de salida.
+- Detalle por lote: producto, lote, vencimiento, almacén, ubicación y cajas.
+- Estado: `EMITIDA` → `ENTREGADA` o `ENTREGADA_CON_DIFERENCIA`; la constancia de entrega guarda el número de la guía.
+- Evento `EMITIR_GUIA_REMISION` en la bitácora; la pantalla muestra la guía en cada viaje y una tabla de **Trazabilidad** de punta a punta.
+- Fuente: S11/Andina hablan de «salida y documento de transporte» (producto, lote, almacén, transportista; autorización de salida y trazabilidad) y S14 de relacionar entrega física y factura. **El nombre «guía de remisión», la serie T001 y los campos exactos son un complemento propio** (no vienen en las PPT). No se simula la emisión electrónica ante SUNAT. Finanzas usará esta correlación pedido–entrega–guía.
+
 ## Qué sale de la teoría (PPT)
 
 - **S11, TMS**: capacidad del vehículo, secuencia y horarios de reparto, constancia de entrega; el TMS recibe la carga autorizada y reporta hitos.
@@ -67,4 +77,4 @@ Hoy, ante esos casos, el agente **alerta** al responsable y no actúa por su cue
 
 ## Pruebas
 
-`npm test` (incluye `tests/transporte.test.js`, 26 pruebas con repositorio en memoria) y verificación de punta a punta contra PostgreSQL real.
+`npm test` (incluye `tests/transporte.test.js`, 29 pruebas con repositorio en memoria) y verificación de punta a punta contra PostgreSQL real.
