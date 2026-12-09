@@ -48,11 +48,23 @@ Pestaña Transporte → «Reprogramar la entrega» (solo viajes por planificar o
 - Supuesto propio: la teoría no detalla este flujo; se arma con S10 (promesa, autoridad, versiones), S11 (alertas y escalamiento) y Teoría 13 (promesa original vs modificada).
 - Límite: no se actualiza la fecha de la promesa en el pedido comercial (solo en el viaje y la bitácora); falta la integración final con el ERP.
 
+## Excepción 2 · Accidente, bloqueo o avería en ruta
+
+En un viaje **en ruta**: «Reportar accidente, bloqueo o avería».
+
+1. **Reporte del conductor** (evidencia): tipo, qué ocurrió, hora, demora estimada y si el vehículo puede continuar.
+2. **El agente calcula el efecto**: nueva llegada prevista contra la ventana; alerta ALTA al jefe de transporte (evento, evidencia, prioridad, plazo, responsable). Si el producto es refrigerado, alerta además a **Calidad** (cadena de frío): el agente no libera ni bloquea el lote.
+3. **Decisión del jefe de transporte**: *continuar* (actualiza la llegada prevista) o, si el vehículo no puede seguir, *reemplazar* por otro del mismo tipo, libre y con capacidad (el original queda «averiado»).
+4. Mientras haya un incidente abierto no se puede registrar la llegada. Si la nueva llegada queda fuera de la ventana, se alerta a Jefatura Comercial para **informar** al cliente: el agente no cambia la promesa (si hace falta, se reprograma por la excepción 1).
+- Eventos: `INCIDENTE_EN_RUTA`, `RESOLVER_INCIDENTE`.
+- Supuestos propios (no están en las PPT): protocolo y opciones de decisión, demora máxima reportable de 480 min, el vehículo averiado no vuelve solo a «disponible» (mantenimiento fuera de alcance), el tiempo de transbordo se toma de la demora estimada.
+- No cubierto aquí: carga dañada o robada, que se trata en el rechazo / entrega fallida.
+
 ## Qué falta (excepciones siguientes, una por una)
 
-Accidente o bloqueo en ruta, temperatura sin señal / fuera de rango con decisión de Calidad, rechazo total o entrega fallida con retorno al almacén, sin vehículo (dividir viaje), confirmación de entrega no recibida por el ERP (conciliación).
+Temperatura sin señal / fuera de rango con decisión de Calidad, rechazo total o entrega fallida con retorno al almacén, sin vehículo (dividir viaje), confirmación de entrega no recibida por el ERP (conciliación).
 Hoy, ante esos casos, el agente **alerta** al responsable y no actúa por su cuenta; el rechazo total de la entrega se bloquea con un mensaje.
 
 ## Pruebas
 
-`npm test` (incluye `tests/transporte.test.js`, 21 pruebas con repositorio en memoria) y verificación de punta a punta contra PostgreSQL real.
+`npm test` (incluye `tests/transporte.test.js`, 26 pruebas con repositorio en memoria) y verificación de punta a punta contra PostgreSQL real.

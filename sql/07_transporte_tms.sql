@@ -28,6 +28,12 @@ BEGIN
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_orden uuid NOT NULL,
     origen text NOT NULL CHECK (origen IN ('CLIENTE','GLORIA')), fecha_anterior date, nueva_fecha date NOT NULL, motivo text NOT NULL,
     estado text NOT NULL, comentario text, decidido_por text, creado_en timestamptz NOT NULL DEFAULT clock_timestamp(), decidido_en timestamptz, aplicado_en timestamptz)$q$,v_sc);
+  -- Incidentes en ruta (excepción: accidente, bloqueo o avería). El agente calcula el efecto; decide el jefe de transporte.
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.incidentes_ruta (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_orden uuid NOT NULL,
+    tipo text NOT NULL CHECK (tipo IN ('ACCIDENTE','BLOQUEO','AVERIA')), descripcion text NOT NULL, demora_min integer NOT NULL CHECK (demora_min>=0),
+    inoperable boolean NOT NULL, hora text NOT NULL, eta_prevista text, estado text NOT NULL DEFAULT 'ABIERTO', opcion text, id_vehiculo_reemplazo text,
+    eta_nueva text, comentario text, decidido_por text, creado_en timestamptz NOT NULL DEFAULT clock_timestamp(), decidido_en timestamptz)$q$,v_sc);
   -- Marcador de instalación completa: la última tabla de la primera versión. Si ya existe, no se reinicia nada de esta sesión.
   IF to_regclass(format('%I.eventos_tms',v_sc)) IS NOT NULL THEN
     RETURN;

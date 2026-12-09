@@ -303,3 +303,81 @@ test('Entrega reprogramada: cumple la promesa vigente pero no el pedido original
   const s=await seguimientoTransporte(repo,id,{fecha:nueva});
   assert.deepEqual(s.indicador,{compromisos:1,cumplidos_promesa_vigente:1,cumplidos_pedido_original:0});
 });
+
+// ---------- Accidente, bloqueo o avería en ruta ----------
+import {registrarIncidente,resolverIncidente} from '../lib/transporte.js';
+async function enRuta(o={}){
+  const c=await planificado(o);
+  const v=c.viajes.find(x=>x.requisito===(o.fresco?'REFRIGERADO':'SECO'));
+  await confirmarPlan(c.repo,{id_orden:v.id,id_vehiculo:o.fresco?'VEH-04':'VEH-02',fecha:HOY});
+  await confirmarDespacho(c.repo,{id_orden:v.id,fecha:HOY});
+  return {...c,v};
+}
+const incidente=(repo,v,o={})=>registrarIncidente(repo,{id_orden:v.id,tipo:'BLOQUEO',descripcion:'Manifestación en la Panamericana',demora_min:45,inoperable:false,hora:'07:40',fecha:HOY,...o});
+
+test('Bloqueo en ruta: el agente calcula la nueva llegada y alerta; la llegada espera la decisión del jefe de transporte',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  const r=await incidente(repo,v);
+  assert.equal(r.eta_prevista,'08:45'); // llegada estimada 08:00 + 45 min
+  assert.equal(r.fuera_de_ventana,false);
+  let s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const al=s.alertas.find(a=>a.tipo==='INCIDENTE_EN_RUTA');
+  assert.ok(al);assert.match(al.responsable,/Jefe de transporte/);assert.equal(al.prioridad,'ALTA');
+  assert.match(s.siguiente_paso,/incidente/i);
+  await assert.rejects(()=>registrarLlegada(repo,{id_orden:v.id,hora:'08:45',fecha:HOY}),/incidente en ruta por resolver/);
+  await assert.rejects(()=>incidente(repo,v),/ya tiene un incidente/);
+  const d=await resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'CONTINUAR',fecha:HOY});
+  assert.equal(d.eta_nueva,'08:45');assert.equal(repo.T.ordenes_transporte[0].hora_llegada_estimada,'08:45');
+  assert.equal(repo.T.ordenes_transporte[0].estado,'EN_RUTA');
+  await assert.rejects(()=>resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'CONTINUAR',fecha:HOY}),/ya fue resuelto/);
+  await registrarLlegada(repo,{id_orden:v.id,hora:'08:45',fecha:HOY});
+  assert.deepEqual(repo.T.eventos_tms.map(e=>e.tipo).filter(t=>/INCIDENTE/.test(t)),['INCIDENTE_EN_RUTA','RESOLVER_INCIDENTE']);
+});
+
+test('Si la demora saca la llegada de la ventana, alerta a Comercial para informar al cliente (sin cambiar la promesa)',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  const r=await incidente(repo,v,{tipo:'ACCIDENTE',demora_min:300});
+  assert.equal(r.fuera_de_ventana,true);
+  const d=await resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'CONTINUAR',fecha:HOY});
+  assert.equal(d.fuera_de_ventana,true);
+  const s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const al=s.alertas.find(a=>a.tipo==='RETRASO_PREVISTO');
+  assert.ok(al);assert.match(al.responsable,/Jefatura Comercial/);
+  assert.equal(repo.T.ordenes_transporte[0].fecha_vigente,'2026-12-11'); // la promesa no cambia sola
+});
+
+test('Vehículo inoperable: obliga al reemplazo (mismo tipo, libre, con capacidad) y deja el original averiado',async()=>{
+  const {repo,v}=await enRuta({cajas:100});
+  const r=await incidente(repo,v,{tipo:'AVERIA',descripcion:'Falla de motor',demora_min:120,inoperable:true});
+  await assert.rejects(()=>resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'CONTINUAR',fecha:HOY}),/no puede continuar/);
+  await assert.rejects(()=>resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'REEMPLAZAR_VEHICULO',id_vehiculo:'VEH-03',fecha:HOY}),/debe ser seco/);
+  await assert.rejects(()=>resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'REEMPLAZAR_VEHICULO',id_vehiculo:'VEH-05',fecha:HOY}),/mantenimiento/);
+  await assert.rejects(()=>resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'REEMPLAZAR_VEHICULO',id_vehiculo:'VEH-02',fecha:HOY}),/ya está asignado/); // el que está averiado sigue en el viaje
+  const d=await resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'REEMPLAZAR_VEHICULO',id_vehiculo:'VEH-01',fecha:HOY});
+  assert.equal(repo.T.ordenes_transporte[0].id_vehiculo,'VEH-01');
+  assert.equal(repo.flotaRaw.find(x=>x.id_vehiculo==='VEH-02').estado,'AVERIADO');
+  assert.equal(d.eta_nueva,'10:00');
+  assert.equal(repo.T.incidentes_ruta[0].estado,'RESUELTO');
+});
+
+test('Incidente con producto refrigerado: alerta a Calidad, sin bloquear el lote',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100,fresco:50});
+  await incidente(repo,v,{demora_min:60});
+  const s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const al=s.alertas.find(a=>a.tipo==='CADENA_DE_FRIO_EN_RIESGO');
+  assert.ok(al);assert.match(al.responsable,/Calidad/);
+  assert.equal(repo.lotes.find(l=>l.id_lote==='LOT-F').calidad,'LIBERADO');
+  await assert.rejects(()=>resolverIncidente(repo,{id_incidente:repo.T.incidentes_ruta[0].id,opcion:'REEMPLAZAR_VEHICULO',id_vehiculo:'VEH-04',fecha:HOY}),/puede continuar/);
+});
+
+test('Registrar incidente valida estado del viaje, tipo, evidencia y demora',async()=>{
+  const c=await planificado({cajas:100});
+  await assert.rejects(()=>incidente(c.repo,c.viajes[0]),/en ruta/);
+  const {repo,v}=await enRuta({cajas:100});
+  await assert.rejects(()=>incidente(repo,v,{tipo:'OTRO'}),/tipo de incidente/);
+  await assert.rejects(()=>incidente(repo,v,{descripcion:' '}),/Describe/);
+  await assert.rejects(()=>incidente(repo,v,{demora_min:-5}),/demora/);
+  await assert.rejects(()=>incidente(repo,v,{demora_min:'x'}),/demora/);
+  await assert.rejects(()=>incidente(repo,v,{inoperable:true,demora_min:0}),/reemplazo/);
+  await assert.rejects(()=>incidente(repo,v,{hora:'7:40'}),/HH:MM/);
+});

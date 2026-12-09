@@ -7,7 +7,7 @@ const nom=(n,id)=>n[id]||id;
 const tabla=(cab,filas)=>`<div class="table-wrap"><table class="data-table"><thead><tr>${cab.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table></div>`;
 const hora=iso=>{try{return new Date(iso).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'America/Lima'});}catch{return '';}};
 const PRIORIDAD={ALTA:'error',MEDIA:'warn',BAJA:'neutral'};
-const TITULO={SIN_VEHICULO:'Sin vehículo disponible',TEMPERATURA_FUERA_DE_RANGO:'Temperatura fuera de rango',REPROGRAMACION_PENDIENTE:'Reprogramación en trámite',RETRASO_EN_ENTREGA:'Llegada fuera de la ventana',DIFERENCIA_EN_ENTREGA:'Diferencia en la entrega'};
+const TITULO={SIN_VEHICULO:'Sin vehículo disponible',TEMPERATURA_FUERA_DE_RANGO:'Temperatura fuera de rango',REPROGRAMACION_PENDIENTE:'Reprogramación en trámite',INCIDENTE_EN_RUTA:'Incidente en ruta',CADENA_DE_FRIO_EN_RIESGO:'Cadena de frío en riesgo',RETRASO_PREVISTO:'Retraso previsto',RETRASO_EN_ENTREGA:'Llegada fuera de la ventana',DIFERENCIA_EN_ENTREGA:'Diferencia en la entrega'};
 const REQ={SECO:'Seco',REFRIGERADO:'Refrigerado (cadena de frío)'};
 
 export const sinPedidoTransporte=()=>`<div class="card empty">Aún no hay un pedido confirmado. Transporte recibe la carga que autoriza el almacén.</div>`;
@@ -42,8 +42,17 @@ function accionesViaje(v,h,n){
     const frio=v.requisito==='REFRIGERADO'?`<div class="alm-conf"><label class="field"><span>Lectura de temperatura (°C) · rango ${s0(v)}</span><input type="number" step="0.1" data-tms-temp="${id}"/></label>
       <label class="field"><span>Hora de la lectura</span><input type="time" data-tms-horalec="${id}" value="${h.esc(v.hora_salida)}"/></label></div>
       <div class="alm-acciones">${h.button('Registrar lectura',`data-tms="registrar_lectura" data-viaje="${id}"`,'secondary')}</div>`:'';
+    const inc=(v.incidentes||[]).find(i=>i.estado==='ABIERTO');
+    if(inc)return `${frio}<div class="notice error"><b>Incidente por resolver.</b> ${h.esc(inc.tipo.toLowerCase())}: ${h.esc(inc.descripcion)} · demora ${inc.demora_min} min · llegada prevista ${h.esc(inc.eta_prevista)}${inc.inoperable?' · el vehículo no puede continuar':''}.</div>`;
     return `${frio}<div class="alm-conf"><label class="field"><span>Hora de llegada al cliente</span><input type="time" data-tms-hora="${id}" value="${h.esc(v.hora_llegada_estimada)}"/></label></div>
-      <div class="alm-acciones">${h.button('Registrar llegada',`data-tms="registrar_llegada" data-viaje="${id}"`,'primary')}</div>`;
+      <div class="alm-acciones">${h.button('Registrar llegada',`data-tms="registrar_llegada" data-viaje="${id}"`,'primary')}</div>
+      <details class="alm-reprog"><summary>Reportar accidente, bloqueo o avería</summary><div class="alm-conf">
+        <label class="field"><span>Tipo</span><select data-tms-tipo="${id}"><option value="BLOQUEO">Bloqueo de la vía</option><option value="ACCIDENTE">Accidente</option><option value="AVERIA">Avería</option></select></label>
+        <label class="field"><span>Qué ocurrió (evidencia)</span><input type="text" maxlength="300" data-tms-desc="${id}"/></label>
+        <label class="field"><span>Demora estimada (min)</span><input type="number" min="0" max="480" data-tms-demora="${id}"/></label>
+        <label class="field"><span>Hora</span><input type="time" data-tms-horainc="${id}" value="${h.esc(v.hora_salida)}"/></label>
+        <label class="field"><span><input type="checkbox" data-tms-inop="${id}"/> El vehículo no puede continuar</span></label></div>
+      <div class="alm-acciones">${h.button('Reportar incidente',`data-tms="registrar_incidente" data-viaje="${id}"`,'secondary')}</div></details>`;
   }
   if(v.estado==='EN_DESTINO')return `<div class="alm-conf"><label class="field"><span>Quién recibe</span><input type="text" maxlength="80" data-tms-receptor="${id}"/></label>
       <label class="field"><span>Hora de entrega</span><input type="time" data-tms-horaent="${id}" value="${h.esc(v.hora_llegada_estimada)}"/></label>
@@ -62,6 +71,23 @@ function reprogramar(v,h){
     <label class="field"><span>Nueva fecha</span><input type="date" data-tms-nueva="${id}"/></label>
     <label class="field"><span>Motivo</span><input type="text" maxlength="200" data-tms-motivo="${id}"/></label></div>
     <div class="alm-acciones">${h.button('Solicitar reprogramación',`data-tms="solicitar_reprogramacion" data-viaje="${id}"`,'secondary')}</div></details>`;
+}
+
+function incidentes(s,h){
+  const lista=s.incidentes||[];
+  if(!lista.length)return '';
+  const num=id=>s.viajes.find(v=>v.id===id)?.numero||'';
+  const viaje=id=>s.viajes.find(v=>v.id===id);
+  const aptos=v=>s.flota.filter(x=>x.tipo===v.requisito&&x.estado==='DISPONIBLE'&&!x.ocupado&&x.capacidad_cajas>=v.cajas);
+  return `<section class="card alm-bloque"><h2>Incidentes en ruta <small>evidencia · efecto · decisión del jefe de transporte</small></h2>${lista.map(i=>{
+    const iid=h.esc(i.id),v=viaje(i.id_orden);
+    const acc=i.estado!=='ABIERTO'?`<p class="alm-nota">${i.opcion==='CONTINUAR'?'Continuó':`Transbordo a ${h.esc(i.id_vehiculo_reemplazo)}`}; nueva llegada prevista ${h.esc(i.eta_nueva)}.${i.comentario?` ${h.esc(i.comentario)}`:''}</p>`
+      :`<div class="alm-conf"><label class="field"><span>Comentario</span><input type="text" maxlength="200" data-tms-comentinc="${iid}"/></label>
+        ${i.inoperable?`<label class="field"><span>Vehículo de reemplazo</span><select data-tms-reemp="${iid}">${aptos(v).map(x=>`<option value="${h.esc(x.id_vehiculo)}">${h.esc(x.id_vehiculo)} · ${x.capacidad_cajas} cajas</option>`).join('')||'<option value="">Sin vehículo disponible</option>'}</select></label>`:''}</div>
+        <div class="alm-acciones">${i.inoperable?h.button('Reemplazar vehículo (transbordo)',`data-tms="incidente_reemplazar" data-inc="${iid}"`,'primary'):h.button('Continuar con nueva llegada prevista',`data-tms="incidente_continuar" data-inc="${iid}"`,'primary')}</div>`;
+    return `<article class="alm-faltante"><div class="alm-cab">${h.badge(i.estado==='ABIERTO'?'Por resolver':'Resuelto',i.estado==='ABIERTO'?'error':'success')} <b>${h.esc(num(i.id_orden))}</b> <small>${h.esc(i.tipo.toLowerCase())} · ${h.esc(i.hora)}</small></div>
+      <p>${h.esc(i.descripcion)} · demora estimada ${i.demora_min} min · llegada prevista ${h.esc(i.eta_prevista)}</p>${acc}</article>`;}).join('')}
+    <small class="alm-nota">El agente calcula el efecto y avisa; no promete fechas al cliente. Si hay producto refrigerado, además se avisa a Calidad.</small></section>`;
 }
 
 function reprogramaciones(s,h){
@@ -111,5 +137,5 @@ export function vistaTransporte(s,h,n){
   return `${h.head('🚚','Agente de Transporte','Planificar vehículo y horario, despachar, seguir el viaje y registrar la constancia de entrega.')}
   <section class="card alm-estado"><div><b>Pedido ${h.esc(s.pedido.id_pedido.slice(0,8).toUpperCase())}</b> ${h.esc(s.pedido.cliente?.razon_social||'')} ${h.badge(String(s.pedido.estado).replaceAll('_',' '),s.pedido.estado==='ENTREGADO'?'success':'warn')}</div>
     <div class="alm-siguiente"><span>Siguiente paso</span><strong>${h.esc(s.siguiente_paso)}</strong></div></section>
-  ${alertas(s,h)}${porRecibir(s,h)}${viajes(s,h,n)}${reprogramaciones(s,h)}${indicador(s,h)}${flota(s,h)}${bitacora(s,h)}`;
+  ${alertas(s,h)}${porRecibir(s,h)}${viajes(s,h,n)}${reprogramaciones(s,h)}${incidentes(s,h)}${indicador(s,h)}${flota(s,h)}${bitacora(s,h)}`;
 }

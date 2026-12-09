@@ -109,6 +109,8 @@ const MENSAJES_TMS={
   solicitar_reprogramacion:()=>'Solicitud registrada: Jefatura Comercial debe decidir.',
   decidir_reprogramacion:r=>r.reprogramacion.estado==='APLICADA'?'Reprogramación aplicada: el viaje se vuelve a planificar.':r.reprogramacion.estado==='APROBADA_JEFATURA'?'Aprobada; falta la aceptación del cliente.':'Reprogramación rechazada: se mantiene la fecha.',
   responder_reprogramacion:r=>r.reprogramacion.estado==='APLICADA'?'El cliente aceptó: el viaje se vuelve a planificar.':'El cliente no aceptó: se mantiene la fecha.',
+  registrar_incidente:r=>`Incidente registrado: llegada prevista ${r.eta_prevista}${r.fuera_de_ventana?' (fuera de la ventana)':''}. El jefe de transporte debe decidir.`,
+  resolver_incidente:r=>`Incidente resuelto: nueva llegada prevista ${r.eta_nueva}${r.fuera_de_ventana?'. Fuera de la ventana: informar al cliente.':'.'}`,
   confirmar_entrega:r=>r.completa?'Entrega completa: constancia registrada.':'Entrega con diferencia: constancia registrada y alerta a Comercial.'
 };
 async function accionTransporte(el){
@@ -125,11 +127,14 @@ async function accionTransporte(el){
     decidir_rechazar:{id_reprogramacion:el.dataset.rep,decision:'RECHAZAR',comentario:$v(`[data-tms-coment="${el.dataset.rep}"]`)},
     cliente_acepta:{id_reprogramacion:el.dataset.rep,aceptar:true},
     cliente_rechaza:{id_reprogramacion:el.dataset.rep,aceptar:false},
+    registrar_incidente:{id_orden:v,tipo:$v(`[data-tms-tipo="${v}"]`),descripcion:$v(`[data-tms-desc="${v}"]`),demora_min:$v(`[data-tms-demora="${v}"]`)===''?NaN:Number($v(`[data-tms-demora="${v}"]`)),inoperable:$(`[data-tms-inop="${v}"]`)?.checked===true,hora:$v(`[data-tms-horainc="${v}"]`)},
+    incidente_continuar:{id_incidente:el.dataset.inc,opcion:'CONTINUAR',comentario:$v(`[data-tms-comentinc="${el.dataset.inc}"]`)},
+    incidente_reemplazar:{id_incidente:el.dataset.inc,opcion:'REEMPLAZAR_VEHICULO',id_vehiculo:$v(`[data-tms-reemp="${el.dataset.inc}"]`),comentario:$v(`[data-tms-comentinc="${el.dataset.inc}"]`)},
     confirmar_entrega:{id_orden:v,receptor:$v(`[data-tms-receptor="${v}"]`),hora:$v(`[data-tms-horaent="${v}"]`),observacion:$v(`[data-tms-obs="${v}"]`),
       lineas:$$('[data-tms-rec]').filter(i=>i.dataset.tmsRec===v).map(i=>({id_producto:i.dataset.prod,cajas:i.value===''?NaN:Number(i.value)}))}
   };
   if(!Object.hasOwn(mapa,clave))return;
-  const accion={decidir_aprobar:'decidir_reprogramacion',decidir_rechazar:'decidir_reprogramacion',cliente_acepta:'responder_reprogramacion',cliente_rechaza:'responder_reprogramacion'}[clave]||clave;
+  const accion={decidir_aprobar:'decidir_reprogramacion',decidir_rechazar:'decidir_reprogramacion',cliente_acepta:'responder_reprogramacion',cliente_rechaza:'responder_reprogramacion',incidente_continuar:'resolver_incidente',incidente_reemplazar:'resolver_incidente'}[clave]||clave;
   const d=await api('/api/transporte',{method:'POST',body:{accion,id_pedido:p.id_pedido,...mapa[clave]}});
   app.transporte={seguimiento:d.seguimiento};app.transporteError=null;
   toast(MENSAJES_TMS[accion](d.resultado));

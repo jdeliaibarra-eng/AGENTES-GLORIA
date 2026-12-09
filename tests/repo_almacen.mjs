@@ -11,13 +11,13 @@ export const FLOTA=[
   {id_vehiculo:'VEH-04',placa:'FRI-202',tipo:'REFRIGERADO',capacidad_cajas:80,conductor:'Conductor D',estado:'DISPONIBLE'},
   {id_vehiculo:'VEH-05',placa:'ABC-105',tipo:'SECO',capacidad_cajas:600,conductor:'Conductor E',estado:'MANTENIMIENTO'}];
 export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],estado='REGISTRADO',flota:flotaInicial=FLOTA}={}){
-  const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[],reprogramaciones:[]};
+  const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[],reprogramaciones:[],incidentes_ruta:[]};
   const flota=clon(flotaInicial);
   const pedido={id_pedido:uid(),id_cliente:'CLI-1',estado,entregas:entregas||[],lineas:lineas||[],cliente:{razon_social:'La Alameda',direccion:'Av. Prueba 123',distrito:'Comas'}};
   const reservas=[];
   const asg=asignaciones.map((a,i)=>({id_asignacion:i+1,...a}));
   const repo={
-    estado:()=>pedido.estado,T,reservasRaw:reservas,lotes,asg,flota,
+    estado:()=>pedido.estado,T,reservasRaw:reservas,lotes,asg,flotaRaw:flota,
     reservar(id_lote,cajas){reservas.push({id_lote,cajas});},
     async pedido(id){return id===pedido.id_pedido?clon(pedido):null;},
     async datos(id){return {ordenes:clon(T.ordenes_preparacion.filter(x=>x.id_pedido===id)),confirmaciones:clon(T.confirmaciones_preparacion.filter(x=>x.id_pedido===id)),
@@ -61,6 +61,9 @@ export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],est
     async constancias(id){return clon(T.constancias_entrega.filter(x=>x.id_pedido===id));},
     async reprogramaciones(id){return clon(T.reprogramaciones.filter(x=>x.id_pedido===id));},
     async reprogramacion(id){return clon(T.reprogramaciones.find(x=>x.id===id))||null;},
+    async incidentes(id){return clon(T.incidentes_ruta.filter(x=>x.id_pedido===id));},
+    async incidente(id){return clon(T.incidentes_ruta.find(x=>x.id===id))||null;},
+    async marcarVehiculo(id,e){flota.find(v=>v.id_vehiculo===id).estado=e;},
     async eventosTms(id){return clon(T.eventos_tms.filter(x=>x.id_pedido===id));},
     async eventoTmsPorClave(c){return clon(T.eventos_tms.find(e=>e.clave===c))||null;}
   };
