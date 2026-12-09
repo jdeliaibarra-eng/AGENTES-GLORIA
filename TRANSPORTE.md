@@ -139,7 +139,9 @@ Al confirmar la entrega, el TMS envía un **acuse al ERP** (`acuses_erp`). Si el
 
 **Supuestos propios de G6 (no están en las PPT):** el celular del conductor hace de dispositivo; 30 s de frecuencia; 5 s / 20 m / 60 s de filtro; 5 min de umbral de señal; la sesión demo viaja en el enlace (es un enlace de la simulación, no un acceso real); OpenStreetMap solo para mostrar.
 
-**Límites:** el navegador solo envía con la pantalla abierta (usa Wake Lock cuando el navegador lo permite); no hay geocerca ni cálculo de llegada por ruta (OSRM sería un paso posterior); no se valida que la posición sea coherente con la ruta; las posiciones se guardan en la bitácora de la simulación, no en una tabla de telemetría aparte.
+**Llegada estimada por la ruta.** Con cada posición guardada (máximo una vez por minuto) el servidor pide a OSRM el tiempo y la distancia por calles hasta el cliente (`lib/ruta.js`). El destino se ubica una sola vez con Nominatim, ambos servicios gratuitos de OpenStreetMap: primero la dirección y, si no aparece (las direcciones del caso son sintéticas), el centro del distrito, marcado como «destino aproximado». El panel muestra «llegada estimada en X min (Y km)». Si la estimación cae fuera de la ventana del cliente y el viaje es de hoy, se genera la alerta `LLEGADA_FUERA_DE_VENTANA` (el agente no promete hora; avisa Comercial). Si el servicio no responde, la posición se guarda igual y se conserva la última estimación.
+
+**Límites:** la estimación no incluye tráfico (OSRM público de demostración); el destino puede ser aproximado; la hora estimada usa el reloj real, por eso solo se compara con la ventana el día del viaje; el navegador solo envía con la pantalla abierta (usa Wake Lock cuando el navegador lo permite); no hay geocerca ni cálculo de llegada por ruta (OSRM sería un paso posterior); no se valida que la posición sea coherente con la ruta; las posiciones se guardan en la bitácora de la simulación, no en una tabla de telemetría aparte.
 
 ## Qué falta
 

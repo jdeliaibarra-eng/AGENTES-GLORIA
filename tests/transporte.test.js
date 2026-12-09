@@ -832,3 +832,54 @@ test('GPS simulado se marca como tal',async()=>{
   const vi=(await seguimientoTransporte(repo,id,{fecha:HOY,ahora:T0}) ).viajes.find(x=>x.id===v.id);
   assert.equal(vi.ultima_ubicacion.fuente,'GPS_SIMULADO');assert.equal(vi.gps.simulado,true);
 });
+
+// Servicios de ruta simulados: los tests no llaman a internet.
+const rutaFalsa=(minutos=40,{ubica=true,falla=false}={})=>{const llamadas={ubicar:0,ruta:0};return {llamadas,
+  ubicarDestino:async()=>{llamadas.ubicar++;return ubica?{lat:-12.0433,lng:-76.9733,consulta:'Ate, Lima, Perú',nivel:'DISTRITO'}:null;},
+  rutaPorCalles:async()=>{llamadas.ruta++;return falla?null:{minutos,km:18.4};}};};
+
+test('GPS + ruta: estima el tiempo restante por calles y lo muestra en el viaje',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});const ruta=rutaFalsa(40);
+  const r=await registrarPosicionGps(repo,{id_orden:v.id,lat:-12.279,lng:-76.87,fecha:HOY,ahora:T0,ruta});
+  assert.equal(r.eta.minutos,40);assert.equal(r.eta.hora_llegada,'07:40');assert.equal(r.eta.destino_aproximado,true);
+  const vi=(await seguimientoTransporte(repo,id,{fecha:HOY,ahora:T0+1000})).viajes.find(x=>x.id===v.id);
+  assert.equal(vi.gps.eta.minutos,40);assert.equal(vi.gps.eta.km,18.4);
+});
+
+test('GPS + ruta: consulta la ruta como máximo una vez por minuto y ubica el destino una sola vez',async()=>{
+  const {repo,v}=await enRuta({cajas:100});const ruta=rutaFalsa(40);
+  const g=(la,dt)=>registrarPosicionGps(repo,{id_orden:v.id,lat:la,lng:-76.87,fecha:HOY,ahora:T0+dt*1000,ruta});
+  await g(-12.279,0);await g(-12.270,20);await g(-12.260,40);
+  assert.equal(ruta.llamadas.ruta,1);assert.equal(ruta.llamadas.ubicar,1);
+  await g(-12.250,61);
+  assert.equal(ruta.llamadas.ruta,2);assert.equal(ruta.llamadas.ubicar,1); // destino ya guardado
+});
+
+test('GPS + ruta: si el servicio falla, la posición se guarda igual y se conserva la última estimación',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  await registrarPosicionGps(repo,{id_orden:v.id,lat:-12.279,lng:-76.87,fecha:HOY,ahora:T0,ruta:rutaFalsa(40)});
+  const r=await registrarPosicionGps(repo,{id_orden:v.id,lat:-12.2,lng:-76.9,fecha:HOY,ahora:T0+90000,ruta:rutaFalsa(0,{falla:true})});
+  assert.equal(r.omitida,false);assert.equal(r.eta.minutos,40);
+  const sin=await enRuta({cajas:100});
+  const r2=await registrarPosicionGps(sin.repo,{id_orden:sin.v.id,lat:-12.2,lng:-76.9,fecha:HOY,ahora:T0,ruta:rutaFalsa(0,{ubica:false})});
+  assert.equal(r2.omitida,false);assert.equal(r2.eta,null);
+  const r3=await registrarPosicionGps((await enRuta({cajas:100})).repo,{id_orden:'x',lat:0,lng:0,ahora:T0,ruta:rutaFalsa()}).catch(e=>e);
+  assert.ok(r3 instanceof Error);
+});
+
+test('GPS + ruta: avisa si por la ruta llegaría fuera de la ventana del cliente (solo viajes de hoy)',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  const ahora=Date.parse(HOY+'T15:00:00Z'); // 10:00 en Lima, el día del viaje
+  await registrarPosicionGps(repo,{id_orden:v.id,lat:-12.279,lng:-76.87,fecha:HOY,ahora,ruta:rutaFalsa(150)}); // llegaría 12:30; ventana 08:00-12:00
+  let s=await seguimientoTransporte(repo,id,{fecha:HOY,ahora});
+  assert.equal(s.viajes.find(x=>x.id===v.id).gps.eta.hora_llegada,'12:30');
+  const al=s.alertas.find(a=>a.tipo==='LLEGADA_FUERA_DE_VENTANA');
+  assert.ok(al);assert.equal(al.prioridad,'ALTA');assert.match(al.mensaje,/no promete hora/);
+  // Otro día (el reloj real no corresponde al viaje): no se compara con la ventana.
+  s=await seguimientoTransporte(repo,id,{fecha:HOY,ahora:ahora-86400000*3});
+  assert.equal(s.alertas.some(a=>a.tipo==='LLEGADA_FUERA_DE_VENTANA'),false);
+  // Una ruta que cabe en la ventana no alerta.
+  const ok=await enRuta({cajas:100});
+  await registrarPosicionGps(ok.repo,{id_orden:ok.v.id,lat:-12.279,lng:-76.87,fecha:HOY,ahora,ruta:rutaFalsa(30)});
+  assert.equal((await seguimientoTransporte(ok.repo,ok.id,{fecha:HOY,ahora})).alertas.some(a=>a.tipo==='LLEGADA_FUERA_DE_VENTANA'),false);
+});

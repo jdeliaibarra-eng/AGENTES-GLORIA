@@ -1,7 +1,7 @@
 const $ = (sel,root=document) => root.querySelector(sel);
 const $$ = (sel,root=document) => [...root.querySelectorAll(sel)];
 import {sinPedidoAlmacen,vistaAlmacen,faltanteJefatura,faltanteCliente} from './almacen-ui.js?v=almacen';
-import {sinPedidoTransporte,vistaTransporte,ubicacionViaje} from './transporte-ui.js?v=gps1';
+import {sinPedidoTransporte,vistaTransporte,ubicacionViaje} from './transporte-ui.js?v=gps2';
 const ESCENARIO=new URLSearchParams(location.search).get('escenario');
 
 const ES_CASO_PC3=ESCENARIO==='pc3';
