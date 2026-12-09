@@ -50,13 +50,15 @@ function accionesViaje(v,h,n){
       <label class="field"><span>Hora de la lectura</span><input type="time" data-tms-horalec="${id}" value="${h.esc(v.hora_salida)}"/></label></div>
       <div class="alm-acciones">${h.button('Registrar lectura',`data-tms="registrar_lectura" data-viaje="${id}"`,'secondary')}</div>`:'';
     const inc=(v.incidentes||[]).find(i=>i.estado==='ABIERTO');
-    if(inc)return `${frio}<div class="notice error"><b>Incidente por resolver.</b> ${h.esc(inc.tipo.toLowerCase())}: ${h.esc(inc.descripcion)} · demora ${inc.demora_min} min · llegada prevista ${h.esc(inc.eta_prevista)}${inc.inoperable?' · el vehículo no puede continuar':''}.</div>`;
-    return `${frio}<div class="alm-conf"><label class="field"><span>Hora de llegada al cliente</span><input type="time" data-tms-hora="${id}" value="${h.esc(v.hora_llegada_estimada)}"/></label></div>
+    if(inc)return `${frio}<div class="notice error"><b>Incidente por resolver.</b> ${h.esc(inc.tipo.toLowerCase())}: ${h.esc(inc.descripcion)}${inc.ubicacion?` · en ${h.esc(inc.ubicacion)}`:''} · ${inc.sin_estimacion?'<b>demora sin estimar</b> (no hay hora de llegada prevista)':`demora ${inc.demora_min} min · llegada prevista ${h.esc(inc.eta_prevista)}`}${inc.inoperable?' · el vehículo no puede continuar':''}.</div>${ubicacionViaje(v,h)}${formUbicacion(v,h)}`;
+    return `${frio}${ubicacionViaje(v,h)}${formUbicacion(v,h)}<div class="alm-conf"><label class="field"><span>Hora de llegada al cliente</span><input type="time" data-tms-hora="${id}" value="${h.esc(v.hora_llegada_estimada)}"/></label></div>
       <div class="alm-acciones">${h.button('Registrar llegada',`data-tms="registrar_llegada" data-viaje="${id}"`,'primary')}</div>
       <details class="alm-reprog"><summary>Reportar accidente, bloqueo o avería</summary><div class="alm-conf">
         <label class="field"><span>Tipo</span><select data-tms-tipo="${id}"><option value="BLOQUEO">Bloqueo de la vía</option><option value="ACCIDENTE">Accidente</option><option value="AVERIA">Avería</option></select></label>
         <label class="field"><span>Qué ocurrió (evidencia)</span><input type="text" maxlength="300" data-tms-desc="${id}"/></label>
+        <label class="field"><span>Dónde está el vehículo (calle, distrito, referencia)</span><input type="text" maxlength="150" data-tms-ubicinc="${id}"/></label>
         <label class="field"><span>Demora estimada (min)</span><input type="number" min="0" max="480" data-tms-demora="${id}"/></label>
+        <label class="field"><span><input type="checkbox" data-tms-sinest="${id}"/> No se puede estimar la demora todavía</span><small>No se inventa una hora: se avisa que la llegada queda sin fecha y se estima cuando se sepa.</small></label>
         <label class="field"><span>Hora</span><input type="time" data-tms-horainc="${id}" value="${h.esc(v.hora_salida)}"/></label>
         <label class="field"><span><input type="checkbox" data-tms-inop="${id}"/> El vehículo no puede continuar</span></label></div>
       <div class="alm-acciones">${h.button('Reportar incidente',`data-tms="registrar_incidente" data-viaje="${id}"`,'secondary')}</div></details>`;
@@ -107,6 +109,21 @@ function integracionERP(s,h){
     <small class="alm-nota">Mientras el ERP no acuse la entrega, el pedido no avanza en el ERP y no se factura. Reintentar usa la misma clave: no duplica la entrega.</small></section>`;
 }
 
+function lugar(u){return u?[u.referencia,u.lat!=null?`(${u.lat}, ${u.lng})`:''].filter(Boolean).join(' '):'';}
+// Última posición conocida y recorrido reportado (el conductor la informa; con telemática conectada llegaría como lectura de GPS).
+function ubicacionViaje(v,h){
+  const u=v.ultima_ubicacion;
+  const hist=(v.ubicaciones||[]).slice(-6).reverse().map(x=>`<li>${h.esc(x.hora||'')} · ${h.esc(lugar(x))}${x.motivo?` <small>(${h.esc(x.motivo)})</small>`:''}</li>`).join('');
+  return `<p class="alm-nota">${u?`<b>Última ubicación conocida:</b> ${h.esc(lugar(u))} · ${h.esc(u.hora||'')}`:'<b>Sin ubicación reportada todavía.</b> El conductor la informa; no hay GPS conectado.'}</p>${hist?`<details class="alm-reprog"><summary>Recorrido reportado (${(v.ubicaciones||[]).length})</summary><ul>${hist}</ul></details>`:''}`;
+}
+function formUbicacion(v,h){
+  const id=h.esc(v.id);
+  return `<details class="alm-reprog"><summary>Reportar ubicación</summary><div class="alm-conf">
+    <label class="field"><span>Dónde está (calle, distrito, referencia)</span><input type="text" maxlength="150" data-tms-ubic="${id}"/></label>
+    <label class="field"><span>Hora</span><input type="time" data-tms-horaubic="${id}" value="${h.esc(v.hora_salida)}"/></label></div>
+    <div class="alm-acciones">${h.button('Reportar ubicación',`data-tms="registrar_ubicacion" data-viaje="${id}"`,'secondary')}</div></details>`;
+}
+
 function incidentes(s,h){
   const lista=s.incidentes||[];
   if(!lista.length)return '';
@@ -115,12 +132,16 @@ function incidentes(s,h){
   const aptos=v=>s.flota.filter(x=>x.tipo===v.requisito&&x.estado==='DISPONIBLE'&&!x.ocupado&&x.capacidad_cajas>=v.cajas);
   return `<section class="card alm-bloque"><h2>Incidentes en ruta <small>evidencia · efecto · decisión del jefe de transporte</small></h2>${lista.map(i=>{
     const iid=h.esc(i.id),v=viaje(i.id_orden);
+    const pendEst=i.estado==='ABIERTO'&&i.sin_estimacion;
     const acc=i.estado!=='ABIERTO'?`<p class="alm-nota">${i.opcion==='CONTINUAR'?'Continuó':`Transbordo a ${h.esc(i.id_vehiculo_reemplazo)}`}; nueva llegada prevista ${h.esc(i.eta_nueva)}.${i.comentario?` ${h.esc(i.comentario)}`:''}</p>`
+      :pendEst?`<div class="notice warn"><b>La demora aún no se puede estimar.</b> Mientras tanto no se promete hora al cliente. Registra la estimación en cuanto se tenga; recién entonces se puede resolver.</div>
+        <div class="alm-conf"><label class="field"><span>Demora estimada (min)</span><input type="number" min="0" max="480" data-tms-estim="${iid}"/></label></div>
+        <div class="alm-acciones">${h.button('Registrar estimación',`data-tms="estimar_incidente" data-inc="${iid}"`,'primary')}</div>`
       :`<div class="alm-conf"><label class="field"><span>Comentario</span><input type="text" maxlength="200" data-tms-comentinc="${iid}"/></label>
         ${i.inoperable?`<label class="field"><span>Vehículo de reemplazo</span><select data-tms-reemp="${iid}">${aptos(v).map(x=>`<option value="${h.esc(x.id_vehiculo)}">${h.esc(x.id_vehiculo)} · ${x.capacidad_cajas} cajas</option>`).join('')||'<option value="">Sin vehículo disponible</option>'}</select></label>`:''}</div>
         <div class="alm-acciones">${i.inoperable?h.button('Reemplazar vehículo (transbordo)',`data-tms="incidente_reemplazar" data-inc="${iid}"`,'primary'):h.button('Continuar con nueva llegada prevista',`data-tms="incidente_continuar" data-inc="${iid}"`,'primary')}</div>`;
     return `<article class="alm-faltante"><div class="alm-cab">${h.badge(i.estado==='ABIERTO'?'Por resolver':'Resuelto',i.estado==='ABIERTO'?'error':'success')} <b>${h.esc(num(i.id_orden))}</b> <small>${h.esc(i.tipo.toLowerCase())} · ${h.esc(i.hora)}</small></div>
-      <p>${h.esc(i.descripcion)} · demora estimada ${i.demora_min} min · llegada prevista ${h.esc(i.eta_prevista)}</p>${acc}</article>`;}).join('')}
+      <p>${h.esc(i.descripcion)}${i.ubicacion?` · en ${h.esc(i.ubicacion)}`:''} · ${i.sin_estimacion?'demora <b>sin estimar</b> · llegada sin hora prevista':`demora estimada ${i.demora_min} min · llegada prevista ${h.esc(i.eta_prevista)}`}</p>${acc}</article>`;}).join('')}
     <small class="alm-nota">El agente calcula el efecto y avisa; no promete fechas al cliente. Si hay producto refrigerado, además se avisa a Calidad.</small></section>`;
 }
 

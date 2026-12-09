@@ -307,7 +307,7 @@ test('Entrega reprogramada: cumple la promesa vigente pero no el pedido original
 });
 
 // ---------- Accidente, bloqueo o avería en ruta ----------
-import {registrarIncidente,resolverIncidente,registrarEntregaFallida,registrarRetorno,dividirViaje,proponerDivision,reintentarEnvioERP,conciliarManual,simularERP} from '../lib/transporte.js';
+import {registrarIncidente,estimarIncidente,registrarUbicacion,resolverIncidente,registrarEntregaFallida,registrarRetorno,dividirViaje,proponerDivision,reintentarEnvioERP,conciliarManual,simularERP} from '../lib/transporte.js';
 import {decidirCalidad,ubicarLote,panelInventario} from '../lib/almacen.js';
 async function enRuta(o={}){
   const c=await planificado(o);
@@ -316,7 +316,7 @@ async function enRuta(o={}){
   await despachar(c.repo,{id_orden:v.id,fecha:HOY});
   return {...c,v};
 }
-const incidente=(repo,v,o={})=>registrarIncidente(repo,{id_orden:v.id,tipo:'BLOQUEO',descripcion:'Manifestación en la Panamericana',demora_min:45,inoperable:false,hora:'07:40',fecha:HOY,...o});
+const incidente=(repo,v,o={})=>registrarIncidente(repo,{id_orden:v.id,tipo:'BLOQUEO',descripcion:'Manifestación en la Panamericana',demora_min:45,ubicacion:'Panamericana Sur km 20, Lurín',inoperable:false,hora:'07:40',fecha:HOY,...o});
 
 test('Bloqueo en ruta: el agente calcula la nueva llegada y alerta; la llegada espera la decisión del jefe de transporte',async()=>{
   const {repo,id,v}=await enRuta({cajas:100});
@@ -727,4 +727,50 @@ test('Si la ventana del cliente termina antes de la primera llegada posible, no 
   const {repo,viajes}=await planificado({cajas:100,ventana:{desde:'06:00',hasta:'07:30'}});
   await assert.rejects(()=>confirmarPlan(repo,{id_orden:viajes[0].id,id_vehiculo:'VEH-02',fecha:HOY}),/otro horario con él/);
   assert.equal(repo.T.ordenes_transporte[0].estado,'PENDIENTE_PLANIFICAR');
+});
+
+test('Incidente: la ubicación es obligatoria y queda como última ubicación conocida del viaje',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  await assert.rejects(()=>incidente(repo,v,{ubicacion:''}),/dónde está el vehículo/i);
+  await assert.rejects(()=>incidente(repo,v,{ubicacion:'',lat:-12.1}),/latitud y longitud juntas/);
+  await assert.rejects(()=>incidente(repo,v,{ubicacion:'x',lat:95,lng:10}),/coordenadas no son válidas/);
+  await incidente(repo,v,{ubicacion:'Panamericana Sur km 20',lat:-12.27,lng:-76.87});
+  const s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const vi=s.viajes.find(x=>x.id===v.id);
+  assert.match(vi.ultima_ubicacion.referencia,/Panamericana Sur km 20/);
+  assert.equal(vi.ultima_ubicacion.lat,-12.27);
+  assert.match(s.alertas.find(a=>a.tipo==='INCIDENTE_EN_RUTA').mensaje,/Panamericana Sur km 20/);
+});
+
+test('Reportar ubicación: lecturas inmutables con hora, y la última es la que se muestra',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  await assert.rejects(()=>registrarUbicacion(repo,{id_orden:v.id,referencia:'',hora:'07:10',fecha:HOY}),/Indica dónde está/);
+  await assert.rejects(()=>registrarUbicacion(repo,{id_orden:v.id,referencia:'Lurín',hora:'7:10',fecha:HOY}),/HH:MM/);
+  await registrarUbicacion(repo,{id_orden:v.id,referencia:'Av. Argentina, Callao',hora:'07:10',fecha:HOY});
+  await registrarUbicacion(repo,{id_orden:v.id,referencia:'Ovalo Higuereta, Surco',hora:'07:50',fecha:HOY});
+  const vi=(await seguimientoTransporte(repo,id,{fecha:HOY})).viajes.find(x=>x.id===v.id);
+  assert.equal(vi.ubicaciones.length,2);
+  assert.equal(vi.ultima_ubicacion.referencia,'Ovalo Higuereta, Surco');
+});
+
+test('Incidente sin estimación: no se inventa la hora; no se puede resolver hasta estimar; luego recalcula',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  const r=await incidente(repo,v,{sin_estimacion:true,demora_min:undefined});
+  assert.equal(r.sin_estimacion,true);assert.equal(r.eta_prevista,null);assert.equal(r.fuera_de_ventana,null);
+  let s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const al=s.alertas.find(a=>a.tipo==='INCIDENTE_EN_RUTA');
+  assert.match(al.mensaje,/no se puede estimar/i);assert.equal(al.evidencia.sin_estimacion,true);
+  await assert.rejects(()=>resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'CONTINUAR',fecha:HOY}),/Aún no hay una estimación/);
+  await assert.rejects(()=>estimarIncidente(repo,{id_incidente:r.incidente.id,demora_min:-1,fecha:HOY}),/entre 0 y 480/);
+  const e=await estimarIncidente(repo,{id_incidente:r.incidente.id,demora_min:90,fecha:HOY});
+  assert.equal(e.eta_prevista,'09:30');
+  s=await seguimientoTransporte(repo,id,{fecha:HOY});
+  assert.doesNotMatch(s.alertas.find(a=>a.tipo==='INCIDENTE_EN_RUTA').mensaje,/no se puede estimar/i);
+  await resolverIncidente(repo,{id_incidente:r.incidente.id,opcion:'CONTINUAR',fecha:HOY});
+});
+
+test('Incidente sin estimación con vehículo inoperable: sí se acepta (no exige demora) pero estimar exige > 0',async()=>{
+  const {repo,v}=await enRuta({cajas:100});
+  const r=await incidente(repo,v,{tipo:'AVERIA',inoperable:true,sin_estimacion:true,demora_min:undefined});
+  await assert.rejects(()=>estimarIncidente(repo,{id_incidente:r.incidente.id,demora_min:0,fecha:HOY}),/reemplazo/);
 });

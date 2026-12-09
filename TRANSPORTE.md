@@ -108,6 +108,24 @@ Al confirmar la entrega, el TMS envía un **acuse al ERP** (`acuses_erp`). Si el
 - Salidas: *reintentar envío* o **conciliar manualmente** (responsable + evidencia obligatoria, ≥ 10 caracteres), que deja el acuse `CONCILIADO_MANUAL` y sincroniza el pedido.
 - Fuente: S14 (entrega no recibida por el ERP → conciliación; correlación pedido–entrega–factura) y S11 (el TMS reporta la entrega al ERP). Supuestos propios: 3 reintentos y la simulación de caída del ERP.
 
+## Incidente: ubicación y «no se puede estimar»
+
+**Qué se agregó**
+- **Ubicación del conductor.** El sistema no sigue al vehículo de forma continua: no hay GPS conectado. Lo que existe son *lecturas de ubicación* (`LECTURA_UBICACION`) con referencia y/o coordenadas, hora, viaje y vehículo, inmutables en la bitácora, igual que la temperatura. El conductor las reporta con «Reportar ubicación»; la última se muestra en el viaje, junto al recorrido reportado.
+- **El incidente exige ubicación** (referencia o coordenadas). Esa posición queda también como lectura del viaje.
+- **«No se puede estimar la demora».** Se registra el incidente sin demora y sin hora de llegada prevista. La alerta lo dice, no se promete hora al cliente, y el incidente **no se puede resolver** hasta registrar la estimación (`ACTUALIZAR_ESTIMACION`), que recalcula la llegada y si cae fuera de la ventana. Con vehículo inoperable la estimación debe ser > 0.
+
+**Qué sale de la teoría (S11)**
+- IoT: un sensor informa ubicación, y el dato lleva identificador, unidad, momento y contexto; hay que prever pérdida de señal.
+- «Una buena estrategia declara qué no sabe todavía»: se declara «sin estimar» en vez de inventar un dato.
+- Alertas con evento, evidencia, prioridad, plazo y responsable; el agente propone, decide el jefe de transporte.
+
+**Supuestos propios de G6 (no están en las PPT)**
+- El conductor reporta la ubicación a mano; con telemática real llegaría como lectura de GPS con el mismo contrato.
+- Texto libre de referencia hasta 150 caracteres; coordenadas opcionales.
+
+**Límites:** no hay seguimiento continuo ni modelado de pérdida de señal; no se valida que la ubicación reportada sea coherente con la ruta.
+
 ## Qué falta
 
 Temperatura sin señal / fuera de rango con decisión de Calidad (hoy el agente solo alerta); recuperación automática de un vehículo averiado; GRE transportista (flota de terceros); reenvío automático del saldo tras una entrega fallida.

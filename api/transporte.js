@@ -1,7 +1,7 @@
 import {enSimulacion,consulta} from '../lib/db.js';
 import {respuesta,errorJson,metodo,falla} from '../lib/http.js';
 import {conRepo} from '../lib/almacen-db.js';
-import {recibirCarga,confirmarPlan,confirmarDespacho,registrarLlegada,registrarLectura,confirmarEntrega,solicitarReprogramacion,decidirReprogramacion,responderReprogramacion,registrarIncidente,resolverIncidente,registrarEntregaFallida,registrarRetorno,dividirViaje,reintentarEnvioERP,conciliarManual,simularERP,seguimientoTransporte} from '../lib/transporte.js';
+import {recibirCarga,confirmarPlan,confirmarDespacho,registrarLlegada,registrarLectura,confirmarEntrega,solicitarReprogramacion,decidirReprogramacion,responderReprogramacion,registrarIncidente,estimarIncidente,registrarUbicacion,resolverIncidente,registrarEntregaFallida,registrarRetorno,dividirViaje,reintentarEnvioERP,conciliarManual,simularERP,seguimientoTransporte} from '../lib/transporte.js';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CODIGO=/^[A-Za-z0-9_-]{1,60}$/;
@@ -17,7 +17,9 @@ const acciones={
   solicitar_reprogramacion:{args:x=>({id_orden:id(x.id_orden,'Viaje'),nueva_fecha:x.nueva_fecha,motivo:x.motivo,origen:x.origen}),run:solicitarReprogramacion},
   decidir_reprogramacion:{args:x=>({id_reprogramacion:id(x.id_reprogramacion,'Reprogramación'),decision:x.decision,comentario:x.comentario}),run:decidirReprogramacion},
   responder_reprogramacion:{args:x=>({id_reprogramacion:id(x.id_reprogramacion,'Reprogramación'),aceptar:!!x.aceptar}),run:responderReprogramacion},
-  registrar_incidente:{args:x=>({id_orden:id(x.id_orden,'Viaje'),tipo:x.tipo,descripcion:x.descripcion,demora_min:x.demora_min,inoperable:x.inoperable===true,hora:x.hora}),run:registrarIncidente},
+  registrar_incidente:{args:x=>({id_orden:id(x.id_orden,'Viaje'),tipo:x.tipo,descripcion:x.descripcion,demora_min:x.demora_min,sin_estimacion:x.sin_estimacion===true,ubicacion:x.ubicacion,lat:x.lat,lng:x.lng,inoperable:x.inoperable===true,hora:x.hora}),run:registrarIncidente},
+  estimar_incidente:{args:x=>({id_incidente:id(x.id_incidente,'Incidente'),demora_min:x.demora_min}),run:estimarIncidente},
+  registrar_ubicacion:{args:x=>({id_orden:id(x.id_orden,'Viaje'),referencia:x.referencia,lat:x.lat,lng:x.lng,hora:x.hora}),run:registrarUbicacion},
   resolver_incidente:{args:x=>({id_incidente:id(x.id_incidente,'Incidente'),opcion:x.opcion,id_vehiculo:x.id_vehiculo?codigo(x.id_vehiculo,'Vehículo'):undefined,comentario:x.comentario}),run:resolverIncidente},
   registrar_entrega_fallida:{args:x=>({id_orden:id(x.id_orden,'Viaje'),motivo:x.motivo,observacion:x.observacion,hora:x.hora}),run:registrarEntregaFallida},
   registrar_retorno:{args:x=>({id_orden:id(x.id_orden,'Viaje'),condicion:x.condicion,observacion:x.observacion,hora:x.hora,

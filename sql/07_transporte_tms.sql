@@ -46,6 +46,9 @@ BEGIN
   -- por eso la unicidad por viaje solo rige para las guías no anuladas.
   EXECUTE format('ALTER TABLE %I.guias_remision DROP CONSTRAINT IF EXISTS guias_remision_id_orden_key',v_sc);
   EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS guias_remision_vigente ON %I.guias_remision(id_orden) WHERE estado<>''ANULADA''',v_sc);
+  -- Incidente: dónde estaba el vehículo y si la demora no se pudo estimar (no se inventa una hora de llegada).
+  EXECUTE format('ALTER TABLE %I.incidentes_ruta ADD COLUMN IF NOT EXISTS sin_estimacion boolean NOT NULL DEFAULT false',v_sc);
+  EXECUTE format('ALTER TABLE %I.incidentes_ruta ADD COLUMN IF NOT EXISTS ubicacion text',v_sc);
   EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS tipo text NOT NULL DEFAULT ''GRE_REMITENTE''',v_sc);
   EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS modalidad text NOT NULL DEFAULT ''TRANSPORTE_PRIVADO''',v_sc);
   EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS motivo_traslado text NOT NULL DEFAULT ''VENTA''',v_sc);
