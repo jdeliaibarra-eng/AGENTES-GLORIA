@@ -4,3 +4,24 @@
 .scenario-link{display:inline-block;text-decoration:none;color:#1855a7;background:white;border:1px solid #bcd4f8;border-radius:9px;padding:9px 12px;font-weight:700}
 .scenario-link.selected{background:var(--blue);color:white;border-color:var(--blue)}
 .scenario-link:focus-visible{outline:3px solid #85aff3;outline-offset:2px}
+/* Agente de Almacén (WMS) */
+.alm-estado{padding:14px 18px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between;font-size:13px}
+.alm-siguiente{display:flex;flex-direction:column;gap:2px}.alm-siguiente span{font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.4px}
+.alm-bloque{padding:16px 18px;margin-bottom:14px}
+.alm-bloque h2{font-size:16px;margin:0 0 10px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.alm-bloque h2 small{font-size:11px;font-weight:600;color:var(--muted)}
+.alm-bloque h3{font-size:13px;margin:14px 0 4px}
+.alm-texto{font-size:13px;margin:0 0 10px}
+.alm-nota{display:block;margin-top:8px;color:var(--muted);font-size:12px}
+.alm-aviso{color:var(--amber);font-weight:700}
+.alm-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.alm-conf{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.alm-fila-conf{display:grid;grid-template-columns:minmax(220px,1.2fr) minmax(180px,1fr) minmax(160px,1fr);gap:10px;align-items:end}
+.alm-faltante,.alm-carga{border:1px solid var(--border);border-left:4px solid var(--amber);border-radius:10px;padding:11px 14px;margin-top:10px;background:#fffdf7;font-size:13px}
+.alm-carga{border-left-color:#1f9d5c;background:#f6fcf8}
+.alm-cab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.alm-motivo-calidad{max-width:380px;margin-bottom:10px}
+@media (max-width:900px){.alm-fila-conf{grid-template-columns:1fr}}
+.alm-ubic{display:inline-block;min-width:56px;padding:4px 10px;border-radius:8px;background:#e8f0fe;color:#0b3d91;font-weight:700;font-size:1.05rem;text-align:center}
+[data-alm-tarea]{width:90px}
+[data-alm-recib]{width:90px}
