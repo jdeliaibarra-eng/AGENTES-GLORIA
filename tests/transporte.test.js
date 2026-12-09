@@ -9,11 +9,11 @@ const HOY='2026-12-11';
 const despachar=async(repo,o)=>{await emitirGuiaRemision(repo,{id_orden:o.id_orden,fecha:o.fecha});return confirmarDespacho(repo,o);};
 const sumar=xs=>xs.reduce((t,x)=>t+x,0);
 // Pedido de 100 cajas listo para transporte: preparado y con la carga autorizada.
-async function preparado({cajas=100,fresco=0}={}){
+async function preparado({cajas=100,fresco=0,ventana=null}={}){
   const lotes=[lote('LOT-A','PRD-001',cajas+20)];
   const lineas=[{id_producto:'PRD-001',cajas}],entregas=[{id_producto:'PRD-001',cajas,fecha:'2026-12-11',origen:'STOCK'}];
   if(fresco){lotes.push(lote('LOT-F','PRD-002',fresco+10,{almacen:'ALM-FRIO',ubic:'F-01'}));lineas.push({id_producto:'PRD-002',cajas:fresco});entregas.push({id_producto:'PRD-002',cajas:fresco,fecha:'2026-12-11',origen:'STOCK'});}
-  const {repo,pedido}=crearRepo({lineas,entregas,lotes,ubicaciones:UBICACIONES});
+  const {repo,pedido}=crearRepo({lineas,entregas,lotes,ubicaciones:UBICACIONES,ventana});
   repo.reservar('LOT-A',cajas);if(fresco)repo.reservar('LOT-F',fresco);
   const {orden}=await generarOrden(repo,{id_pedido:pedido.id_pedido,fecha:HOY});
   await confirmarPreparacion(repo,{id_orden:orden.id,lineas:orden.lineas.map(l=>({id_producto:l.id_producto,cajas:l.a_preparar})),fecha:HOY});
@@ -692,4 +692,39 @@ test('Mientras el ERP no acusa, otros hitos del pedido no lo adelantan por su cu
   await confirmarEntrega(repo,{id_orden:v.id,receptor:'Ana',lineas:[{id_producto:'PRD-001',cajas:70}],observacion:'30 rechazadas',hora:'09:30',fecha:HOY});
   await retorno(repo,v,{lineas:[{id_producto:'PRD-001',cajas:30}]});
   assert.equal(repo.estado(),'DESPACHADO'); // sigue como lo conoce el ERP
+});
+
+// ---------- Ventana de recepción del cliente ----------
+test('La ventana de entrega es el horario que el cliente dijo al Agente Comercial: define la ventana y la hora de salida',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100,ventana:{desde:'10:00',hasta:'12:30'}});
+  const v=viajes[0];
+  assert.deepEqual(v.destino.ventana_cliente,{desde:'10:00',hasta:'12:30'});
+  const s0=await seguimientoTransporte(repo,id,{fecha:HOY});
+  const p=s0.viajes[0].propuesta;
+  assert.deepEqual([p.ventana,p.ventana_origen,p.hora_salida,p.hora_llegada_estimada],['10:00-12:30','CLIENTE','08:30','10:00']); // llega al abrir su ventana
+  await confirmarPlan(repo,{id_orden:v.id,id_vehiculo:'VEH-02',fecha:HOY});
+  const g=repo.T.ordenes_transporte[0];
+  assert.deepEqual([g.ventana,g.hora_salida,g.hora_llegada_estimada],['10:00-12:30','08:30','10:00']);
+  await despachar(repo,{id_orden:v.id,fecha:HOY});
+  const r=await registrarLlegada(repo,{id_orden:v.id,hora:'12:45',fecha:HOY});
+  assert.equal(r.retraso,true); // se mide contra el horario del cliente, no contra uno fijo
+});
+
+test('Sin horario del cliente se usa la ventana por defecto (pedidos anteriores a sql/08)',async()=>{
+  const {repo,id,viajes}=await planificado({cajas:100});
+  assert.equal(viajes[0].destino.ventana_cliente,null);
+  const p=(await seguimientoTransporte(repo,id,{fecha:HOY})).viajes[0].propuesta;
+  assert.deepEqual([p.ventana,p.ventana_origen,p.hora_salida],['08:00-12:00','DEFECTO','06:30']);
+});
+
+test('Una ventana temprana no hace salir antes de la hora base del almacén',async()=>{
+  const {repo,id}=await planificado({cajas:100,ventana:{desde:'07:00',hasta:'09:00'}});
+  const p=(await seguimientoTransporte(repo,id,{fecha:HOY})).viajes[0].propuesta;
+  assert.deepEqual([p.hora_salida,p.hora_llegada_estimada,p.ventana_alcanzable],['06:30','08:00',true]);
+});
+
+test('Si la ventana del cliente termina antes de la primera llegada posible, no se planifica: hay que coordinar con él',async()=>{
+  const {repo,viajes}=await planificado({cajas:100,ventana:{desde:'06:00',hasta:'07:30'}});
+  await assert.rejects(()=>confirmarPlan(repo,{id_orden:viajes[0].id,id_vehiculo:'VEH-02',fecha:HOY}),/otro horario con él/);
+  assert.equal(repo.T.ordenes_transporte[0].estado,'PENDIENTE_PLANIFICAR');
 });

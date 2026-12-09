@@ -1,6 +1,6 @@
 # Agente de Transporte (TMS) · fase 1: flujo normal
 
-Rama `hasta-transporte` (parte de `hasta-almacen`). Ejecutar **una vez** `sql/07_transporte_tms.sql` en Supabase (después de 01 a 06).
+Rama `hasta-transporte` (parte de `hasta-almacen`). Ejecutar **una vez** `sql/07_transporte_tms.sql` (y `sql/08_ventana_recepcion.sql` para el horario de recepción) en Supabase (después de 01 a 06).
 Pantalla: pestaña **Transporte** (personal de Gloria).
 
 ## Flujo
@@ -29,6 +29,16 @@ Datos: tabla `guias_remision` (índice único parcial: una sola guía vigente po
 - **GRE remitente vs. transportista (fuente externa, NO son las PPT):** según la norma SUNAT (gob.pe y guías de proveedores de facturación), el remitente emite la guía antes del traslado; la GRE transportista corresponde a un transportista tercero contratado. Gloria usa **flota propia (transporte privado, supuesto G6)**, por eso solo se modela la GRE remitente. Esto no está en las PPT.
 - De las PPT: S11/Andina («salida y documento de transporte», controles antes de despachar) y S14 (relacionar entrega física y factura). El nombre «guía de remisión», la serie T001 y los campos son complemento propio. No se simula la emisión electrónica ante SUNAT. Finanzas usará la correlación pedido–entrega–guía.
 - Si no se ha ejecutado `sql/07_transporte_tms.sql`, la pantalla del almacén sigue funcionando sin la sección de guías.
+
+## Ventana de recepción: el horario que dice el cliente
+
+La **ventana de entrega** ya no es fija: es la **disponibilidad del cliente** para recibir ese día («el médico solo puede de tal hora a tal hora»). La captura el **Agente Comercial** y Transporte la usa.
+1. **Primera vez** (sin horario previo en esa dirección): después de confirmar la dirección, el agente pregunta de forma abierta: «¿En qué horario pueden recibir el pedido ese día? Por ejemplo, de 9:00 a 13:00». El cliente lo dice en lenguaje natural («de 9 a 1 pm», «entre las 10 y las 14») o con los dos campos de la pantalla.
+2. **Siguientes veces**: el agente solo pide **confirmar** el último horario de esa dirección, igual que con la dirección: «¿Confirmas que ese día pueden recibir el pedido de 09:00 a 13:00? Si solo pueden en otro horario, dime cuál». Si el cliente dice otro horario en lugar de confirmar, ese pasa a ser el habitual. Si cambia la dirección, se vuelve a preguntar.
+3. **Sin horario confirmado no se confirma el pedido** (queda como paso pendiente, junto a dirección, pago y entrega). Está incluido en la firma de condiciones de la confirmación final.
+4. **Transporte** lo recibe con la carga (`destino.ventana_cliente`): la ventana del viaje es la del cliente y la **salida se programa para llegar al abrir su ventana**, sin salir antes de la hora base del almacén (06:30). Las alertas de retraso y la llegada se miden contra ese horario. Si su ventana termina antes de la primera llegada posible (08:00), no se planifica y hay que coordinar otro horario con el cliente. Sin horario (pedidos anteriores) se usa la ventana por defecto 08:00-12:00.
+
+Reglas del horario (supuestos propios): entre 06:00 y 20:00, mínimo 60 minutos de margen y que termine a las 08:00 o después. Datos: `cotizaciones.ventana_*` y `direcciones_entrega.ventana_habitual_*` (`sql/08_ventana_recepcion.sql`; sin ese script el flujo sigue como antes). **Teoría:** S11 (TMS: secuencia y horarios) y S13 (entrega a tiempo) sustentan medir la entrega contra un horario; **las PPT no dicen que el cliente fije su horario de recepción**: es un complemento de G6.
 
 ## Qué sale de la teoría (PPT)
 

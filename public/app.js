@@ -36,7 +36,7 @@ function mostrarResumenFinal(q){
   if(q.estado==='CONFIRMADA')return true;
   const pendiente=(q.aprobaciones||[]).some(x=>['PENDIENTE_JEFATURA','OFERTADO'].includes(x.estado));
   const creditoOk=q.forma_pago!=='CREDITO'||(Number(q.linea_credito)-Number(q.deuda_vigente)>=Number(q.total));
-  return !!q.direccion_confirmada && !!q.entrega_aceptada && !!q.entregas?.length &&
+  return !!q.direccion_confirmada && q.ventana_confirmada!==false && !!q.entrega_aceptada && !!q.entregas?.length &&
     !!q.forma_pago && q.forma_pago!=='SIN_DEFINIR' && !pendiente && creditoOk;
 }
 const dato=(str)=>esc(str);
@@ -327,7 +327,7 @@ function summaryView(q){
   const credito=app.datos.cliente?.creditos?.find(x=>x.estado==='OFERTADO');
   const deliveries=q.entregas?.length?q.entregas.map(e=>`${(q.items||[]).find(i=>i.id_producto===e.id_producto)?.producto_nombre||q.producto_nombre}: ${e.cajas} cajas · ${day(e.fecha)}${e.origen==='PRODUCCION'?' (producción pendiente QM)':''}`).join(' / '):'Pendiente de acordar';
   const reservadas=q.estado==='CONFIRMADA'?(q.entregas||[]).filter(e=>e.origen==='STOCK').reduce((n,e)=>n+Number(e.cajas||0),0):0;
-  const pendientes=[];if(!q.direccion_confirmada)pendientes.push('confirmar dirección');if(q.forma_pago==='SIN_DEFINIR')pendientes.push('definir pago');if(!q.entrega_aceptada)pendientes.push('aceptar entregas');if(ap)pendientes.push('resolver descuento con Jefatura y cliente');
+  const pendientes=[];if(!q.direccion_confirmada)pendientes.push('confirmar dirección');if(q.ventana_confirmada===false)pendientes.push('indicar horario de recepción');if(q.forma_pago==='SIN_DEFINIR')pendientes.push('definir pago');if(!q.entrega_aceptada)pendientes.push('aceptar entregas');if(ap)pendientes.push('resolver descuento con Jefatura y cliente');
   const listo=!pendientes.length&&q.estado!=='CONFIRMADA';
   return `<section class="card summary"><div class="summary-header"><h2>▤ Resumen final ${q.estado==='CONFIRMADA'?'del pedido':'de la cotización'} · V${q.version}</h2>${badge(q.estado==='CONFIRMADA'?'CONFIRMADA':pendientes.length?'EN NEGOCIACIÓN':'LISTA PARA CONFIRMAR',q.estado==='CONFIRMADA'||!pendientes.length?'success':'warn')}</div>
   <div class="table-wrap"><table class="data-table"><thead><tr><th>Producto</th><th>Cajas</th><th>Unidades</th><th>Precio/caja sin IGV</th><th>Importe con descuento, sin IGV</th></tr></thead><tbody>${(q.items||[]).map(x=>`<tr><td>${esc(x.producto_nombre)}</td><td>${x.cantidad}</td><td>${x.unidades_caja?Number(x.cantidad)*Number(x.unidades_caja):'—'}</td><td>${money(x.precio_unitario)}</td><td>${money(x.subtotal)}</td></tr>`).join('')}</tbody></table></div>
@@ -335,6 +335,7 @@ function summaryView(q){
     <div class="kv"><span class="key">Cliente</span><span class="value">${esc(q.razon_social)}</span></div>
     <div class="kv"><span class="key">Producto</span><span class="value">${esc((q.items||[]).map(x=>`${x.cantidad} cajas · ${x.producto_nombre}`).join(' / ')||q.producto_nombre)}</span></div>
     <div class="kv"><span class="key">Dirección</span><span class="value">${esc((q.direccion||'')+', '+(q.distrito||''))} ${q.direccion_confirmada?'✓':'(por confirmar)'}</span></div>
+    ${q.ventana_confirmada!==undefined?`<div class="kv"><span class="key">Horario de recepción</span><span class="value">${q.ventana_desde&&q.ventana_hasta?`${esc(q.ventana_desde)} a ${esc(q.ventana_hasta)} ✓`:'(por indicar)'}</span></div>`:''}
     <div class="kv"><span class="key">Cantidad</span><span class="value">${q.cantidad} cajas</span></div>
     <div class="kv"><span class="key">${q.estado==='CONFIRMADA'?'Stock reservado para este pedido':'Stock disponible ahora'}</span><span class="value">${q.estado==='CONFIRMADA'?reservadas+' cajas reservadas de lotes liberados':(q.items||[]).map(x=>`${x.producto_nombre}: ${x.disponibilidad?.disponibles??0} cajas`).join(' / ')}</span></div>
     ${q.estado==='CONFIRMADA'?`<div class="kv"><span class="key">Stock libre tras la reserva</span><span class="value">${(q.items||[]).map(x=>`${x.producto_nombre}: ${x.disponibilidad?.disponibles??0}`).join(' / ')} cajas libres para otros pedidos</span></div>`:''}
@@ -346,6 +347,7 @@ function summaryView(q){
     <div class="kv"><span class="key">Total con IGV</span><span class="value">${money(q.total)}</span></div>
   </div>
   ${!q.direccion_confirmada?`<div class="notice" style="margin:0 20px 14px"><strong>Confirma la dirección de entrega:</strong><div class="chat-actions"><select id="direccionSeleccionada" aria-label="Dirección de entrega">${(app.datos.cliente?.direcciones||[]).map(dir=>`<option value="${esc(dir.id_direccion)}" ${dir.id_direccion===q.id_direccion?'selected':''}>${esc(dir.direccion+', '+dir.distrito)}</option>`).join('')}</select>${button('Confirmar dirección','data-confirmar-direccion','primary')}</div></div>`:''}
+  ${q.direccion_confirmada&&q.ventana_confirmada===false?`<div class="notice" style="margin:0 20px 14px"><strong>${q.ventana_habitual_desde?'Confirma el horario de recepción:':'¿En qué horario pueden recibir el pedido ese día?'}</strong>${q.ventana_habitual_desde?` <small>Es el último que indicaron en esta dirección; cámbialo si ese día solo pueden en otro.</small>`:''}<div class="chat-actions"><label>Desde <input type="time" id="ventanaDesde" value="${esc(q.ventana_habitual_desde||'')}" min="06:00" max="20:00" step="900"/></label><label>Hasta <input type="time" id="ventanaHasta" value="${esc(q.ventana_habitual_hasta||'')}" min="06:00" max="20:00" step="900"/></label>${button('Confirmar horario','data-confirmar-ventana','primary')}</div></div>`:''}
   ${ap?.estado==='OFERTADO'?`<div class="notice" style="margin:0 20px 14px">Jefatura ofrece <strong>${ap.ofrecido_pct}%</strong>. ¿Aceptas el porcentaje?<div class="chat-actions">${button('Aceptar descuento',`data-responder-desc="${esc(ap.id_solicitud)}" data-acepta="true"`,'primary')}${button('Rechazar oferta',`data-responder-desc="${esc(ap.id_solicitud)}" data-acepta="false"`,'outline')}</div></div>`:''}
   ${credito?`<div class="notice" style="margin:0 20px 14px">Finanzas ofrece ${money(credito.monto_ofrecido)} a ${credito.plazo_ofrecido} días.${button('Aceptar crédito',`data-responder-credit="${esc(credito.id_solicitud)}" data-acepta="true"`,'primary')} ${button('Rechazar',`data-responder-credit="${esc(credito.id_solicitud)}" data-acepta="false"`,'outline')}</div>`:''}
   ${pendientes.length&&q.estado!=='CONFIRMADA'?`<div class="notice warn" style="margin:0 20px 14px">Antes de confirmar: ${esc(pendientes.join(' · '))}.</div>`:''}
@@ -441,6 +443,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el
   if(el.dataset.pago!==undefined)return run(async()=>{await action('definir_pago',{id_cotizacion:app.cotizacionId,modalidad:el.dataset.pago});cerrarModal();});
   if(el.dataset.quickEntrega!==undefined)return run(async()=>{await action('proponer_entrega',{id_cotizacion:app.cotizacionId,datos:{modo:el.dataset.quickEntrega}});cerrarModal();});
   if(el.dataset.confirmarDireccion!==undefined)return run(()=>action('confirmar_direccion',{id_cotizacion:app.cotizacionId,id_direccion:$('#direccionSeleccionada')?.value}));
+  if(el.dataset.confirmarVentana!==undefined)return run(()=>action('confirmar_ventana',{id_cotizacion:app.cotizacionId,desde:$('#ventanaDesde')?.value,hasta:$('#ventanaHasta')?.value}));
   if(el.dataset.aceptarEntrega!==undefined)return run(()=>action('aceptar_entrega',{id_cotizacion:app.cotizacionId,aceptar:true}));
   if(el.dataset.confirmar!==undefined)return run(()=>action('confirmar_pedido',{id_cotizacion:app.cotizacionId}));
   if(el.dataset.responderDesc!==undefined)return run(()=>action('responder_descuento',{id_solicitud:el.dataset.responderDesc,aceptar:el.dataset.acepta==='true'}));

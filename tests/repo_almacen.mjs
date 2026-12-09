@@ -10,11 +10,11 @@ export const FLOTA=[
   {id_vehiculo:'VEH-03',placa:'FRI-201',tipo:'REFRIGERADO',capacidad_cajas:300,conductor:'Conductor C',estado:'DISPONIBLE'},
   {id_vehiculo:'VEH-04',placa:'FRI-202',tipo:'REFRIGERADO',capacidad_cajas:80,conductor:'Conductor D',estado:'DISPONIBLE'},
   {id_vehiculo:'VEH-05',placa:'ABC-105',tipo:'SECO',capacidad_cajas:600,conductor:'Conductor E',estado:'MANTENIMIENTO'}];
-export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],estado='REGISTRADO',flota:flotaInicial=FLOTA}={}){
+export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],estado='REGISTRADO',flota:flotaInicial=FLOTA,ventana=null}={}){
   const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[],reprogramaciones:[],incidentes_ruta:[],guias_remision:[],acuses_erp:[]};
   const sim={};
   const flota=clon(flotaInicial);
-  const pedido={id_pedido:uid(),id_cliente:'CLI-1',estado,entregas:entregas||[],lineas:lineas||[],cliente:{razon_social:'La Alameda',direccion:'Av. Prueba 123',distrito:'Comas'}};
+  const pedido={id_pedido:uid(),id_cliente:'CLI-1',estado,entregas:entregas||[],lineas:lineas||[],cliente:{razon_social:'La Alameda',direccion:'Av. Prueba 123',distrito:'Comas'},ventana};
   const reservas=[];
   const asg=asignaciones.map((a,i)=>({id_asignacion:i+1,...a}));
   const repo={

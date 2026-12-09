@@ -39,10 +39,10 @@ function accionesViaje(v,h,n){
     }
     const opciones=[p.vehiculo,...p.alternativas].map(x=>`<option value="${h.esc(x.id_vehiculo)}">${h.esc(x.id_vehiculo)} · ${h.esc(x.placa)} · ${x.capacidad_cajas} cajas · ${h.esc(x.conductor)}</option>`).join('');
     return `<div class="alm-conf"><label class="field"><span>Vehículo (propuesto: ${h.esc(p.vehiculo.id_vehiculo)}, ${h.esc(p.motivo)})</span><select data-tms-veh="${id}">${opciones}</select></label>
-      <label class="field"><span>Horario propuesto</span><input type="text" disabled value="Sale ${h.esc(p.hora_salida)} · llega ~${h.esc(p.hora_llegada_estimada)} · ventana ${h.esc(p.ventana)}"/></label></div>
+      <label class="field"><span>Horario propuesto</span><input type="text" disabled value="Sale ${h.esc(p.hora_salida)} · llega ~${h.esc(p.hora_llegada_estimada)} · ventana ${h.esc(p.ventana)} (${p.ventana_origen==='CLIENTE'?'horario del cliente':'por defecto'})"/></label></div>
       <div class="alm-acciones">${h.button('Confirmar plan',`data-tms="confirmar_plan" data-viaje="${id}"`,'primary')}</div>`;
   }
-  if(v.estado==='PLANIFICADO')return `<p class="alm-nota">${h.esc(v.id_vehiculo)} · ${h.esc(v.conductor)} · sale ${h.esc(v.hora_salida)} · ventana ${h.esc(v.ventana)}</p>
+  if(v.estado==='PLANIFICADO')return `<p class="alm-nota">${h.esc(v.id_vehiculo)} · ${h.esc(v.conductor)} · sale ${h.esc(v.hora_salida)} · ventana ${h.esc(v.ventana)}${v.destino?.ventana_cliente?' (horario que el cliente indicó)':''}</p>
     ${v.guia?`<div class="alm-acciones">${h.button('Confirmar despacho (sale del almacén)',`data-tms="confirmar_despacho" data-viaje="${id}"`,'primary')}</div>`
       :`<div class="notice warn"><b>Falta la guía de remisión.</b> La emite el almacén antes de que salga la mercadería (pestaña Almacén → «Guía de remisión»). Sin guía no se puede despachar.</div>`}`;
   if(v.estado==='EN_RUTA'){

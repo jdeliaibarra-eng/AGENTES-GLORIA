@@ -16,9 +16,10 @@ import {pidePrecio,preferenciasPrecio,respuestaPrecios,respuestaTotalCotizacion}
 import {explicarStockDeCotizacion} from '../lib/respuesta-stock.js';
 import {confirmacionFlexible} from '../lib/flexibilidad.js';
 import {normalizar,recuperarContexto,leerTurno,estadoAnterior,esAfirmacion,esNegacion,productoExplicito,esConfirmacionCorta,confirmaReduccion,esAceptacionDescuento,ultimaRespuestaPidePedido,ultimaRespuestaPideDescuento,esAceptacionEntrega,esAceptacionEntregaIA,esAceptacionDireccion,coincideFechaPropuesta,esConsultaStock,esTodoStock,esPreguntaFaltanteEntrega,mencionaRepartoConAceptacion,aceptaRepartoPropuesto,detectarProducto,pideAgregarProducto,direccionCompleta} from '../lib/dialogo.js';
-import {contextoCliente,crearCotizacion,crearCotizacionLineas,modificarCotizacion,detalleCotizacion,solicitarDescuento,proponerEntrega,confirmarDireccion,definirPago,confirmarPedido,clienteRespondeDescuento,clienteRespondeCredito,aceptarEntrega,disponibilidad,cambiarLinea,cambiarLineas} from '../lib/service.js';
+import {contextoCliente,crearCotizacion,crearCotizacionLineas,modificarCotizacion,detalleCotizacion,solicitarDescuento,proponerEntrega,confirmarDireccion,confirmarVentana,definirPago,confirmarPedido,clienteRespondeDescuento,clienteRespondeCredito,aceptarEntrega,disponibilidad,cambiarLinea,cambiarLineas} from '../lib/service.js';
 import {repartoSugerido,fechaLimaHoy,sumarDias,fechaCobertura,MAX_DESCUENTO_AGENTE,MAX_DESCUENTO_JEFATURA} from '../lib/rules.js';
-import {siguientePaso,estadoComercial,pendientesDescuento,resumenHabilitado,firmaCondiciones,confirmacionVigente,creditoInsuficiente} from '../lib/negociacion.js';
+import {extraerVentana,mencionaHorario,validarVentana,ventanaPendiente} from '../lib/ventana-recepcion.js';
+import {preguntaVentana,siguientePaso,estadoComercial,pendientesDescuento,resumenHabilitado,firmaCondiciones,confirmacionVigente,creditoInsuficiente} from '../lib/negociacion.js';
 
 let hoyRef=null;
 const fecha=x=>!x?null:fechaLarga(typeof x==='string'?x.slice(0,10):new Date(x).toISOString().slice(0,10),hoyRef);
@@ -100,6 +101,7 @@ function siguienteNatural(q,estado){
     }
     estado.esperando='CONFIRMAR_DIRECCION';return `¿Te lo enviamos a ${q.direccion||'la dirección registrada'}, ${q.distrito||'Lima'}, o prefieres otra dirección?`;
   }
+  if(ventanaPendiente(q)){estado.esperando=q.ventana_habitual_desde&&q.ventana_habitual_hasta?'CONFIRMAR_VENTANA':'PEDIR_VENTANA';return preguntaVentana(q);}
   if(creditoInsuficiente(q)){estado.esperando='REVISAR_CREDITO';return siguientePaso(q);}
   if(!resumenHabilitado(q)){estado.esperando='REVISAR_CONDICIONES';return siguientePaso(q);}
   estado.esperando='CONFIRMAR_PEDIDO';estado.confirmacion_final={id:q.id_cotizacion,firma:firmaCondiciones(q)};return siguientePaso(q);
@@ -180,7 +182,16 @@ async function atender(req,res){
   try{
    // Una aceptación se interpreta respecto a la pregunta pendiente. Si hay falta de
    // cobertura, nunca se convierte un «sí» genérico en pedido confirmado.
-   if(limiteDescuento){
+   // Horario de recepción: la primera vez el cliente lo dice; después solo confirma el habitual de esa dirección.
+   const ventanaDicha=q&&!cerrado&&q.ventana_confirmada!==undefined&&(['PEDIR_VENTANA','CONFIRMAR_VENTANA'].includes(estado.esperando)||mencionaHorario(texto))?extraerVentana(texto):null;
+   if(ventanaDicha){
+     let valida=null;try{valida=validarVentana(ventanaDicha.desde,ventanaDicha.hasta);}catch(e){mensaje=`${e.message} ¿En qué horario pueden recibir el pedido?`;estado.esperando='PEDIR_VENTANA';}
+     if(valida){const r=await confirmarVentana(q.id_cotizacion,valida.desde,valida.hasta);q=r.cotizacion;mensaje=`${r.mensaje}\n${siguienteNatural(q,estado)}`;}
+   } else if(q&&!cerrado&&estado.esperando==='CONFIRMAR_VENTANA'&&q.ventana_habitual_desde&&q.ventana_habitual_hasta&&(esConfirmacionCorta(texto)||d.accion==='SI')){
+     const r=await confirmarVentana(q.id_cotizacion,q.ventana_habitual_desde,q.ventana_habitual_hasta);q=r.cotizacion;mensaje=`${r.mensaje}\n${siguienteNatural(q,estado)}`;
+   } else if(q&&!cerrado&&estado.esperando==='CONFIRMAR_VENTANA'&&d.accion==='NO'){
+     estado.esperando='PEDIR_VENTANA';mensaje='Entendido. ¿En qué horario pueden recibir el pedido ese día? Por ejemplo, de 9:00 a 13:00.';
+   } else if(limiteDescuento){
      mensaje=`Puedo ofrecer hasta ${MAX_DESCUENTO_AGENTE}% de descuento, siempre que el margen lo permita. Para más de ${MAX_DESCUENTO_AGENTE}% y hasta ${MAX_DESCUENTO_JEFATURA}%, lo evalúa Jefatura Comercial. ¿Qué porcentaje deseas solicitar?`;
    } else if(d.fechaPasada && !cerrado){
      // Nunca se acepta ni se propone una fecha que ya pasó.
