@@ -307,7 +307,7 @@ test('Entrega reprogramada: cumple la promesa vigente pero no el pedido original
 });
 
 // ---------- Accidente, bloqueo o avería en ruta ----------
-import {registrarIncidente,estimarIncidente,registrarUbicacion,resolverIncidente,registrarEntregaFallida,registrarRetorno,dividirViaje,proponerDivision,reintentarEnvioERP,conciliarManual,simularERP} from '../lib/transporte.js';
+import {registrarIncidente,estimarIncidente,registrarUbicacion,registrarPosicionGps,GPS,resolverIncidente,registrarEntregaFallida,registrarRetorno,dividirViaje,proponerDivision,reintentarEnvioERP,conciliarManual,simularERP} from '../lib/transporte.js';
 import {decidirCalidad,ubicarLote,panelInventario} from '../lib/almacen.js';
 async function enRuta(o={}){
   const c=await planificado(o);
@@ -773,4 +773,62 @@ test('Incidente sin estimación con vehículo inoperable: sí se acepta (no exig
   const {repo,v}=await enRuta({cajas:100});
   const r=await incidente(repo,v,{tipo:'AVERIA',inoperable:true,sin_estimacion:true,demora_min:undefined});
   await assert.rejects(()=>estimarIncidente(repo,{id_incidente:r.incidente.id,demora_min:0,fecha:HOY}),/reemplazo/);
+});
+
+const T0=Date.parse('2026-12-11T12:00:00Z'); // 07:00 en Lima
+
+test('GPS del celular: guarda la posición con hora fijada por el servidor y precisión',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  const r=await registrarPosicionGps(repo,{id_orden:v.id,lat:-12.0464,lng:-77.0428,precision_m:12.4,fecha:HOY,ahora:T0});
+  assert.equal(r.omitida,false);
+  const vi=(await seguimientoTransporte(repo,id,{fecha:HOY,ahora:T0+60000})).viajes.find(x=>x.id===v.id);
+  assert.equal(vi.ultima_ubicacion.lat,-12.0464);assert.equal(vi.ultima_ubicacion.hora,'07:00');assert.equal(vi.ultima_ubicacion.precision_m,12);
+  assert.equal(vi.ultima_ubicacion.fuente,'GPS');assert.equal(vi.gps.activo,true);assert.equal(vi.gps.sin_senal,false);
+});
+
+test('GPS: valida coordenadas y solo acepta viajes en ruta',async()=>{
+  const {repo,v}=await enRuta({cajas:100});
+  for(const [la,lo] of [[undefined,-77],[-12,''],['x',1],[91,0],[0,181]])
+    await assert.rejects(()=>registrarPosicionGps(repo,{id_orden:v.id,lat:la,lng:lo,fecha:HOY,ahora:T0}),/coordenadas no son válidas/);
+  await assert.rejects(()=>registrarPosicionGps(repo,{id_orden:v.id,lat:-12,lng:-77,precision_m:-1,fecha:HOY,ahora:T0}),/precisión/);
+  const p=await planificado({cajas:100}); // planificado, aún no salió
+  await assert.rejects(()=>registrarPosicionGps(p.repo,{id_orden:p.viajes[0].id,lat:-12,lng:-77,fecha:HOY,ahora:T0}),/en ruta/);
+});
+
+test('GPS: descarta envíos demasiado seguidos o del mismo punto, pero acepta si se movió',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  const g=(la,lo,dt)=>registrarPosicionGps(repo,{id_orden:v.id,lat:la,lng:lo,fecha:HOY,ahora:T0+dt*1000});
+  assert.equal((await g(-12.0464,-77.0428,0)).omitida,false);
+  assert.equal((await g(-12.0500,-77.0500,GPS.min_intervalo_s-1)).omitida,true);   // muy seguido
+  assert.equal((await g(-12.04641,-77.04281,20)).omitida,true);                   // mismo punto (~1 m)
+  assert.equal((await g(-12.0500,-77.0500,20)).omitida,false);                    // se movió ~900 m
+  assert.equal((await g(-12.0500,-77.0500,20+GPS.mismo_punto_s+1)).omitida,false); // latido: mismo punto pero pasó el minuto
+  const vi=(await seguimientoTransporte(repo,id,{fecha:HOY,ahora:T0+200000})).viajes.find(x=>x.id===v.id);
+  assert.equal(vi.ubicaciones.length,3);
+});
+
+test('GPS: sin señal por más de 5 min genera alerta al jefe de transporte; con señal no',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  await registrarPosicionGps(repo,{id_orden:v.id,lat:-12.0464,lng:-77.0428,fecha:HOY,ahora:T0});
+  let s=await seguimientoTransporte(repo,id,{fecha:HOY,ahora:T0+(GPS.sin_senal_min-1)*60000});
+  assert.equal(s.alertas.some(a=>a.tipo==='SIN_SENAL_GPS'),false);
+  s=await seguimientoTransporte(repo,id,{fecha:HOY,ahora:T0+(GPS.sin_senal_min+1)*60000});
+  const al=s.alertas.find(a=>a.tipo==='SIN_SENAL_GPS');
+  assert.ok(al);assert.match(al.responsable,/Jefe de transporte/);assert.equal(al.evidencia.minutos_sin_senal,GPS.sin_senal_min+1);
+  assert.match(al.mensaje,/no asume que el vehículo está detenido/);
+});
+
+test('Sin GPS (solo reportes manuales) no hay alerta de señal: nunca se esperó señal',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  await registrarUbicacion(repo,{id_orden:v.id,referencia:'Lurín',hora:'07:10',fecha:HOY});
+  const s=await seguimientoTransporte(repo,id,{fecha:HOY,ahora:T0+3600000});
+  assert.equal(s.alertas.some(a=>a.tipo==='SIN_SENAL_GPS'),false);
+  assert.equal(s.viajes.find(x=>x.id===v.id).gps.activo,false);
+});
+
+test('GPS simulado se marca como tal',async()=>{
+  const {repo,id,v}=await enRuta({cajas:100});
+  await registrarPosicionGps(repo,{id_orden:v.id,lat:-12.2,lng:-76.9,simulado:true,fecha:HOY,ahora:T0});
+  const vi=(await seguimientoTransporte(repo,id,{fecha:HOY,ahora:T0}) ).viajes.find(x=>x.id===v.id);
+  assert.equal(vi.ultima_ubicacion.fuente,'GPS_SIMULADO');assert.equal(vi.gps.simulado,true);
 });

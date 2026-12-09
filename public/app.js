@@ -1,7 +1,7 @@
 const $ = (sel,root=document) => root.querySelector(sel);
 const $$ = (sel,root=document) => [...root.querySelectorAll(sel)];
 import {sinPedidoAlmacen,vistaAlmacen,faltanteJefatura,faltanteCliente} from './almacen-ui.js?v=almacen';
-import {sinPedidoTransporte,vistaTransporte} from './transporte-ui.js?v=tms';
+import {sinPedidoTransporte,vistaTransporte,ubicacionViaje} from './transporte-ui.js?v=gps1';
 const ESCENARIO=new URLSearchParams(location.search).get('escenario');
 
 const ES_CASO_PC3=ESCENARIO==='pc3';
@@ -70,7 +70,8 @@ async function api(url,{method='GET',body}={}){
 // ---- Agente de Almacén (WMS): trabaja sobre el pedido que confirma el Agente Comercial ----
 const pedidoActual=()=>app.datos?.cliente?.pedidos?.[0]||null;
 const nombresProducto=ps=>Object.fromEntries((ps||[]).map(p=>[p.id_producto,p.nombre]));
-const hUI={esc,money,day,badge,button,head};
+const conductorUrl=v=>{const p=pedidoActual();return p?`${location.origin}/conductor.html?s=${encodeURIComponent(app.sesionId)}&p=${encodeURIComponent(p.id_pedido)}&v=${encodeURIComponent(v.id)}${ES_CASO_PC3?'&sc=pc3':''}`:null;};
+const hUI={esc,money,day,badge,button,head,conductorUrl};
 // Se consulta solo donde se usa (Almacén, bandeja de Jefatura y Pedidos del cliente).
 const necesitaAlmacen=()=>!!pedidoActual()&&['almacen','jefatura','pedidos'].includes(app.view);
 async function cargarAlmacen(){
@@ -93,6 +94,16 @@ async function cargarTransporte(){
   try{app.transporte=await api('/api/transporte?id_pedido='+encodeURIComponent(p.id_pedido));app.transporteError=null;}
   catch(err){app.transporte=null;app.transporteError=err.message;}
 }
+// Mientras un viaje en ruta transmite GPS, solo se refresca la caja de ubicación (no se redibuja el formulario que alguien esté llenando).
+setInterval(async()=>{
+  if(document.hidden||!necesitaTransporte())return;
+  const cajas=[...document.querySelectorAll('[data-gps-box]')];if(!cajas.length)return;
+  try{
+    const r=await api('/api/transporte?id_pedido='+encodeURIComponent(pedidoActual().id_pedido));
+    app.transporte=r;
+    for(const c of cajas){const v=r.seguimiento?.viajes?.find(x=>x.id===c.dataset.gpsBox);if(v&&v.estado==='EN_RUTA')c.innerHTML=ubicacionViaje(v,hUI);}
+  }catch{/* se reintenta en el próximo ciclo */}
+},15000);
 function transporteView(){
   const t=['🚚','Agente de Transporte','Planificar, despachar, seguir el viaje y entregar.'];
   if(!pedidoActual())return head(...t)+sinPedidoTransporte();

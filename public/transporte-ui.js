@@ -50,8 +50,8 @@ function accionesViaje(v,h,n){
       <label class="field"><span>Hora de la lectura</span><input type="time" data-tms-horalec="${id}" value="${h.esc(v.hora_salida)}"/></label></div>
       <div class="alm-acciones">${h.button('Registrar lectura',`data-tms="registrar_lectura" data-viaje="${id}"`,'secondary')}</div>`:'';
     const inc=(v.incidentes||[]).find(i=>i.estado==='ABIERTO');
-    if(inc)return `${frio}<div class="notice error"><b>Incidente por resolver.</b> ${h.esc(inc.tipo.toLowerCase())}: ${h.esc(inc.descripcion)}${inc.ubicacion?` · en ${h.esc(inc.ubicacion)}`:''} · ${inc.sin_estimacion?'<b>demora sin estimar</b> (no hay hora de llegada prevista)':`demora ${inc.demora_min} min · llegada prevista ${h.esc(inc.eta_prevista)}`}${inc.inoperable?' · el vehículo no puede continuar':''}.</div>${ubicacionViaje(v,h)}${formUbicacion(v,h)}`;
-    return `${frio}${ubicacionViaje(v,h)}${formUbicacion(v,h)}<div class="alm-conf"><label class="field"><span>Hora de llegada al cliente</span><input type="time" data-tms-hora="${id}" value="${h.esc(v.hora_llegada_estimada)}"/></label></div>
+    if(inc)return `${frio}<div class="notice error"><b>Incidente por resolver.</b> ${h.esc(inc.tipo.toLowerCase())}: ${h.esc(inc.descripcion)}${inc.ubicacion?` · en ${h.esc(inc.ubicacion)}`:''} · ${inc.sin_estimacion?'<b>demora sin estimar</b> (no hay hora de llegada prevista)':`demora ${inc.demora_min} min · llegada prevista ${h.esc(inc.eta_prevista)}`}${inc.inoperable?' · el vehículo no puede continuar':''}.</div>${cajaUbicacion(v,h)}${formUbicacion(v,h)}`;
+    return `${frio}${cajaUbicacion(v,h)}${formUbicacion(v,h)}<div class="alm-conf"><label class="field"><span>Hora de llegada al cliente</span><input type="time" data-tms-hora="${id}" value="${h.esc(v.hora_llegada_estimada)}"/></label></div>
       <div class="alm-acciones">${h.button('Registrar llegada',`data-tms="registrar_llegada" data-viaje="${id}"`,'primary')}</div>
       <details class="alm-reprog"><summary>Reportar accidente, bloqueo o avería</summary><div class="alm-conf">
         <label class="field"><span>Tipo</span><select data-tms-tipo="${id}"><option value="BLOQUEO">Bloqueo de la vía</option><option value="ACCIDENTE">Accidente</option><option value="AVERIA">Avería</option></select></label>
@@ -111,10 +111,20 @@ function integracionERP(s,h){
 
 function lugar(u){return u?[u.referencia,u.lat!=null?`(${u.lat}, ${u.lng})`:''].filter(Boolean).join(' '):'';}
 // Última posición conocida y recorrido reportado (el conductor la informa; con telemática conectada llegaría como lectura de GPS).
-function ubicacionViaje(v,h){
-  const u=v.ultima_ubicacion;
-  const hist=(v.ubicaciones||[]).slice(-6).reverse().map(x=>`<li>${h.esc(x.hora||'')} · ${h.esc(lugar(x))}${x.motivo?` <small>(${h.esc(x.motivo)})</small>`:''}</li>`).join('');
-  return `<p class="alm-nota">${u?`<b>Última ubicación conocida:</b> ${h.esc(lugar(u))} · ${h.esc(u.hora||'')}`:'<b>Sin ubicación reportada todavía.</b> El conductor la informa; no hay GPS conectado.'}</p>${hist?`<details class="alm-reprog"><summary>Recorrido reportado (${(v.ubicaciones||[]).length})</summary><ul>${hist}</ul></details>`:''}`;
+export function ubicacionViaje(v,h){
+  const u=v.ultima_ubicacion,g=v.gps;
+  const hist=(v.ubicaciones||[]).slice(-6).reverse().map(x=>`<li>${h.esc(x.hora||'')} · ${h.esc(lugar(x))}${x.fuente&&x.fuente.startsWith('GPS')?` <small>(${x.fuente==='GPS_SIMULADO'?'GPS simulado':'GPS'}${x.precision_m!=null?` ±${x.precision_m} m`:''})</small>`:''}${x.motivo?` <small>(${h.esc(x.motivo)})</small>`:''}</li>`).join('');
+  const conCoord=u&&u.lat!=null;
+  const mapa=conCoord?`<iframe class="tms-mapa" title="Última ubicación del vehículo" loading="lazy" style="width:100%;height:220px;border:1px solid #dbe6f6;border-radius:12px" src="https://www.openstreetmap.org/export/embed.html?bbox=${(u.lng-0.012).toFixed(5)}%2C${(u.lat-0.008).toFixed(5)}%2C${(u.lng+0.012).toFixed(5)}%2C${(u.lat+0.008).toFixed(5)}&amp;layer=mapnik&amp;marker=${u.lat}%2C${u.lng}"></iframe><p class="alm-nota"><a href="https://www.openstreetmap.org/?mlat=${u.lat}&amp;mlon=${u.lng}#map=16/${u.lat}/${u.lng}" target="_blank" rel="noopener">Abrir en el mapa</a></p>`:'';
+  const senal=g?.activo?(g.sin_senal?`<div class="notice error"><b>Sin señal GPS desde hace ${g.minutos_sin_senal} min.</b> Contactar al conductor; no se asume que el vehículo esté detenido.</div>`:`<p class="alm-nota">📡 GPS activo${g.simulado?' (simulado)':''} · última señal hace ${g.minutos_sin_senal} min.</p>`):'';
+  return `${senal}<p class="alm-nota">${u?`<b>Última ubicación conocida:</b> ${h.esc(lugar(u))} · ${h.esc(u.hora||'')}`:'<b>Sin ubicación reportada todavía.</b> El conductor puede activar el GPS de su celular o reportarla a mano.'}</p>${mapa}${hist?`<details class="alm-reprog"><summary>Recorrido reportado (${(v.ubicaciones||[]).length})</summary><ul>${hist}</ul></details>`:''}`;
+}
+// La caja se actualiza sola cada 15 s (sin volver a dibujar los formularios); el enlace del conductor queda fuera para no perder el texto seleccionado.
+const cajaUbicacion=(v,h)=>`<div data-gps-box="${h.esc(v.id)}">${ubicacionViaje(v,h)}</div>${enlaceConductor(v,h)}`;
+// El conductor abre este enlace en su celular (la sesión demo viaja en el enlace: es un enlace de la simulación, no un acceso real).
+function enlaceConductor(v,h){
+  const url=h.conductorUrl?.(v);
+  return url?`<details class="alm-reprog"><summary>Modo conductor (GPS del celular)</summary><p class="alm-nota">Abre este enlace en el celular del conductor y pulsa «Iniciar seguimiento GPS». Pide permiso de ubicación y envía la posición cada 30 s.</p><input type="text" readonly value="${h.esc(url)}" onclick="this.select()" style="width:100%"/><p class="alm-nota"><a href="${h.esc(url)}" target="_blank" rel="noopener">Abrir aquí (para probar o simular el recorrido)</a></p></details>`:'';
 }
 function formUbicacion(v,h){
   const id=h.esc(v.id);

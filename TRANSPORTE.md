@@ -126,6 +126,21 @@ Al confirmar la entrega, el TMS envía un **acuse al ERP** (`acuses_erp`). Si el
 
 **Límites:** no hay seguimiento continuo ni modelado de pérdida de señal; no se valida que la ubicación reportada sea coherente con la ruta.
 
+## Modo conductor (GPS del celular)
+
+**Cómo funciona.** En un viaje en ruta, Transporte ve «Modo conductor (GPS del celular)» con un enlace. El conductor lo abre en su celular y pulsa *Iniciar seguimiento GPS*: el navegador pide permiso de ubicación (Geolocation API, sin claves ni costo) y envía la posición cada 30 s mientras la pantalla esté abierta. El panel de Transporte muestra la última posición en un mapa de OpenStreetMap, se actualiza solo cada 15 s y guarda cada posición como `LECTURA_UBICACION` (fuente `GPS`) en la bitácora inmutable. Para la presentación, el botón *Simular recorrido* envía una ruta de prueba Lurín → Surco marcada como `GPS_SIMULADO`.
+
+**Reglas**
+- El servidor fija la hora; el navegador solo aporta coordenadas y precisión. El actor es el conductor.
+- Solo se aceptan posiciones de viajes en ruta. Se descartan envíos con menos de 5 s de separación y los del mismo punto (< 20 m) en menos de 60 s, para no llenar la bitácora; pasado el minuto se acepta como «latido».
+- **Sin señal:** si un viaje que ya transmitió GPS pasa 5 min sin recibir posición, se genera la alerta `SIN_SENAL_GPS` (prioridad media, responsable: jefe de transporte). No se asume que el vehículo esté detenido. Un viaje con solo reportes manuales no genera esta alerta.
+
+**Qué sale de la teoría (S11 · IoT):** el sensor informa ubicación; el dato lleva identificador, momento y contexto; hay que prever la pérdida de señal.
+
+**Supuestos propios de G6 (no están en las PPT):** el celular del conductor hace de dispositivo; 30 s de frecuencia; 5 s / 20 m / 60 s de filtro; 5 min de umbral de señal; la sesión demo viaja en el enlace (es un enlace de la simulación, no un acceso real); OpenStreetMap solo para mostrar.
+
+**Límites:** el navegador solo envía con la pantalla abierta (usa Wake Lock cuando el navegador lo permite); no hay geocerca ni cálculo de llegada por ruta (OSRM sería un paso posterior); no se valida que la posición sea coherente con la ruta; las posiciones se guardan en la bitácora de la simulación, no en una tabla de telemetría aparte.
+
 ## Qué falta
 
 Temperatura sin señal / fuera de rango con decisión de Calidad (hoy el agente solo alerta); recuperación automática de un vehículo averiado; GRE transportista (flota de terceros); reenvío automático del saldo tras una entrega fallida.

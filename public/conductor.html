@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0758d8" />
+  <title>Modo conductor · Gloria</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo-bot.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    body{background:var(--bg,#f9fbff);margin:0;font-family:system-ui,sans-serif;color:#13254d}
+    main{max-width:480px;margin:0 auto;padding:16px}
+    h1{font-size:1.25rem;margin:.2rem 0 .1rem}
+    .c-card{background:#fff;border:1px solid #dbe6f6;border-radius:14px;padding:14px;margin:12px 0}
+    .c-btn{display:block;width:100%;padding:14px;border-radius:12px;border:0;font-size:1rem;font-weight:600;cursor:pointer;margin:8px 0}
+    .c-btn.p{background:#0758d8;color:#fff}.c-btn.s{background:#eef5ff;color:#0758d8}.c-btn.d{background:#fde8e8;color:#9b1c1c}
+    .c-estado{font-weight:700}.c-ok{color:#0a7a3d}.c-mal{color:#b42318}.c-esp{color:#60728e}
+    dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0;font-size:.92rem}dt{color:#60728e}dd{margin:0}
+    small{color:#60728e}
+  </style>
+</head>
+<body>
+<main>
+  <h1>🚚 Modo conductor</h1>
+  <small id="viaje"></small>
+  <div class="c-card">
+    <p class="c-estado c-esp" id="estado">Listo para iniciar.</p>
+    <button class="c-btn p" id="iniciar">Iniciar seguimiento GPS</button>
+    <button class="c-btn d" id="detener" hidden>Detener seguimiento</button>
+    <small>Tu celular envía su posición a Transporte cada 30 segundos mientras esta pantalla esté abierta. Tu navegador te pedirá permiso de ubicación. No se guarda nada fuera de esta simulación.</small>
+  </div>
+  <div class="c-card"><dl>
+    <dt>Último envío</dt><dd id="ult">—</dd>
+    <dt>Precisión</dt><dd id="pre">—</dd>
+    <dt>Enviadas</dt><dd id="env">0</dd>
+    <dt>Omitidas</dt><dd id="omi">0</dd>
+  </dl></div>
+  <div class="c-card">
+    <button class="c-btn s" id="simular">Simular recorrido (demo)</button>
+    <small>Para la presentación, sin salir a la calle: envía una ruta de prueba Lurín → Surco marcada como <b>GPS simulado</b>.</small>
+  </div>
+  <p id="aviso" class="c-mal"></p>
+</main>
+<script type="module" src="/conductor.js?v=1"></script>
+</body>
+</html>
