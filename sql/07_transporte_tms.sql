@@ -37,14 +37,35 @@ BEGIN
   -- Guía de remisión: documento de transporte que se emite al confirmar el despacho. Guarda la cadena de identificadores
   -- (pedido, orden de preparación, carga, viaje) y el detalle por lote que viaja con la mercadería. El número es único.
   EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.guias_remision (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), numero text NOT NULL UNIQUE, id_orden uuid NOT NULL UNIQUE, id_pedido uuid NOT NULL,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), numero text NOT NULL UNIQUE, id_orden uuid NOT NULL, id_pedido uuid NOT NULL,
     id_carga uuid NOT NULL, numero_viaje text NOT NULL, numero_carga text, numero_orden_preparacion text, remitente text NOT NULL,
     destinatario jsonb NOT NULL, punto_partida text, vehiculo jsonb NOT NULL, conductor text NOT NULL, fecha_traslado date NOT NULL,
     hora_salida text NOT NULL, lineas jsonb NOT NULL, cajas integer NOT NULL, estado text NOT NULL DEFAULT 'EMITIDA',
     creado_en timestamptz NOT NULL DEFAULT clock_timestamp())$q$,v_sc);
+  -- La guía la emite el ALMACÉN antes de que salga la mercadería (GRE remitente). Puede anularse y volver a emitirse mientras el viaje no salga:
+  -- por eso la unicidad por viaje solo rige para las guías no anuladas.
+  EXECUTE format('ALTER TABLE %I.guias_remision DROP CONSTRAINT IF EXISTS guias_remision_id_orden_key',v_sc);
+  EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS guias_remision_vigente ON %I.guias_remision(id_orden) WHERE estado<>''ANULADA''',v_sc);
+  EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS tipo text NOT NULL DEFAULT ''GRE_REMITENTE''',v_sc);
+  EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS modalidad text NOT NULL DEFAULT ''TRANSPORTE_PRIVADO''',v_sc);
+  EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS motivo_traslado text NOT NULL DEFAULT ''VENTA''',v_sc);
+  EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS emitida_por text',v_sc);
+  EXECUTE format('ALTER TABLE %I.guias_remision ADD COLUMN IF NOT EXISTS motivo_anulacion text',v_sc);
   -- Simulaciones que ya tenían la constancia: se le agrega la referencia a la guía (las nuevas la traen en su CREATE).
   IF to_regclass(format('%I.constancias_entrega',v_sc)) IS NOT NULL THEN
     EXECUTE format('ALTER TABLE %I.constancias_entrega ADD COLUMN IF NOT EXISTS numero_guia text',v_sc);
+  END IF;
+  -- Acuse del ERP: toda confirmación crítica enviada al ERP deja un acuse (recibido / no recibido / conciliado). Sin acuse, el ERP no avanza el
+  -- estado del pedido y no se factura (S14: entrega no recibida por el ERP → conciliación).
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.acuses_erp (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), id_pedido uuid NOT NULL, id_orden uuid NOT NULL, tipo text NOT NULL, clave text NOT NULL UNIQUE,
+    estado text NOT NULL, intentos integer NOT NULL DEFAULT 1, detalle jsonb, evidencia text, resuelto_por text,
+    creado_en timestamptz NOT NULL DEFAULT clock_timestamp(), ultimo_intento timestamptz NOT NULL DEFAULT clock_timestamp(), resuelto_en timestamptz)$q$,v_sc);
+  -- Interruptor de la simulación (p. ej. «el ERP no está disponible»): solo existe para poder probar la excepción.
+  EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.simulacion_tms (clave text PRIMARY KEY, valor text NOT NULL)$q$,v_sc);
+  -- Viaje dividido: los viajes hijos apuntan al viaje original.
+  IF to_regclass(format('%I.ordenes_transporte',v_sc)) IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE %I.ordenes_transporte ADD COLUMN IF NOT EXISTS id_viaje_origen uuid',v_sc);
   END IF;
   -- Marcador de instalación completa: la última tabla de la primera versión. Si ya existe, no se reinicia nada de esta sesión.
   IF to_regclass(format('%I.eventos_tms',v_sc)) IS NOT NULL THEN
@@ -68,7 +89,7 @@ BEGIN
   EXECUTE format($q$CREATE TABLE IF NOT EXISTS %I.ordenes_transporte (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), numero text NOT NULL UNIQUE, id_pedido uuid NOT NULL, id_carga uuid NOT NULL,
     requisito text NOT NULL CHECK (requisito IN ('SECO','REFRIGERADO')), clave text NOT NULL UNIQUE, version integer NOT NULL DEFAULT 1,
-    estado text NOT NULL, lineas jsonb NOT NULL, cajas integer NOT NULL, destino jsonb, fecha_prometida date, fecha_vigente date,
+    estado text NOT NULL, lineas jsonb NOT NULL, cajas integer NOT NULL, destino jsonb, id_viaje_origen uuid, fecha_prometida date, fecha_vigente date,
     id_vehiculo text, conductor text, ventana text, hora_salida text, hora_llegada_estimada text,
     fecha date NOT NULL, creado_en timestamptz NOT NULL DEFAULT clock_timestamp(), actualizado_en timestamptz NOT NULL DEFAULT clock_timestamp())$q$,v_sc);
 

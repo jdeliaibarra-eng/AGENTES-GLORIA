@@ -4,7 +4,7 @@ const MOTIVOS={DANADA:'Cajas dañadas',NO_ENCONTRADA:'Cajas no encontradas en la
 const ESTADOS={PENDIENTE_PREPARAR:['Por preparar','warn'],PREPARADA:['Preparada completa','success'],PREPARADA_CON_FALTANTE:['Con faltante','error'],
   PREPARADA_PARCIAL_AUTORIZADA:['Parcial autorizada','success'],REPROGRAMADA:['Reprogramada','neutral'],ABIERTO:['Esperando a Jefatura','warn'],
   APROBADO_JEFATURA:['Aprobado; falta el cliente','warn'],RESUELTO:['Resuelto','success'],RECHAZADO_JEFATURA:['Rechazado por Jefatura','error'],RECHAZADO_CLIENTE:['Rechazado por el cliente','error'],
-  LISTA_PARA_DESPACHO:['Lista para despacho','success'],EN_INSPECCION:['En inspección','warn'],LIBERADO:['Liberado','success'],BLOQUEADO:['Bloqueado','error']};
+  LISTA_PARA_DESPACHO:['Lista para despacho','success'],DESPACHADA:['Despachada','success'],ENTREGADA:['Entregada','success'],CERRADA_CON_RETORNO:['Cerrada con retorno','warn'],EN_INSPECCION:['En inspección','warn'],LIBERADO:['Liberado','success'],BLOQUEADO:['Bloqueado','error']};
 const est=(h,k)=>{const [t,s]=ESTADOS[k]||[String(k).replaceAll('_',' '),'neutral'];return h.badge(t,s);};
 const nom=(n,id)=>n[id]||id;
 const tabla=(cab,filas)=>`<div class="table-wrap"><table class="data-table"><thead><tr>${cab.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table></div>`;
@@ -97,6 +97,21 @@ function cargas(s,h,n){
     <small class="alm-nota">Esto es lo único que Transporte puede mover: cajas preparadas y autorizadas, con su lote y ubicación.</small></section>`;
 }
 
+function guiasRemision(s,h,n){
+  if(!s.tms)return '';
+  const emitidas=s.guias||[];
+  if(!s.guias_pendientes.length&&!emitidas.length)return '';
+  const E={EMITIDA:['Emitida','success'],ENTREGADA:['Entregada','success'],ENTREGADA_CON_DIFERENCIA:['Entregada con diferencia','warn'],NO_ENTREGADA:['No entregada','error'],RETORNADA:['Retornada','warn'],ANULADA:['Anulada','neutral']};
+  return `<section class="card alm-bloque"><h2>Guía de remisión <small>la emite el almacén antes de que salga la mercadería</small></h2>
+    ${s.guias_pendientes.map(g=>`<article class="alm-faltante"><div class="alm-cab">${h.badge('Falta la guía','warn')} <b>${h.esc(g.numero)}</b> <small>${g.cajas} cajas · ${h.esc(g.requisito.toLowerCase())} · ${h.esc(g.id_vehiculo)} · ${h.esc(g.conductor)} · sale ${h.esc(g.hora_salida)}</small></div>
+      <p class="alm-nota">Transporte ya planificó el vehículo y el conductor. Sin guía de remisión, Transporte no puede despachar.</p>
+      <div class="alm-acciones">${h.button('Emitir guía de remisión',`data-alm="emitir_guia" data-viaje="${h.esc(g.id_orden)}"`,'primary')}</div></article>`).join('')}
+    ${emitidas.length?tabla(['Guía','Tipo','Viaje','Carga','Vehículo','Conductor','Cajas','Estado',''],emitidas.map(g=>{const e=E[g.estado]||[g.estado,'neutral'];
+      const anular=g.estado==='EMITIDA'&&(s.viajes_con_guia||[]).includes(g.numero_viaje)?`<input type="text" maxlength="200" placeholder="Motivo de la anulación" data-alm-motivo-guia="${h.esc(g.id)}"/> ${h.button('Anular',`data-alm="anular_guia" data-guia="${h.esc(g.id)}"`,'secondary')}`:'';
+      return `<tr><td><b>${h.esc(g.numero)}</b></td><td>GRE remitente · ${h.esc(String(g.modalidad||'').replaceAll('_',' ').toLowerCase())}</td><td>${h.esc(g.numero_viaje)}</td><td>${h.esc(g.numero_carga||'')}</td><td>${h.esc(g.vehiculo?.id_vehiculo||'')} ${h.esc(g.vehiculo?.placa||'')}</td><td>${h.esc(g.conductor)}</td><td>${g.cajas}</td><td>${h.badge(e[0],e[1])}${g.motivo_anulacion?` <small>${h.esc(g.motivo_anulacion)}</small>`:''}</td><td>${anular}</td></tr>`;})):''}
+    <small class="alm-nota">Gloria es dueña de los bienes: emite la guía de remisión remitente con productos, cantidades, punto de partida y llegada y motivo (venta). La flota es propia (transporte privado, supuesto G6), así que no hay guía de transportista. Norma: SUNAT, no son las PPT.</small></section>`;
+}
+
 function bitacora(s,h){
   return `<section class="card alm-bloque"><h2>Datos que viajan entre sistemas <small>bitácora inmutable · correlación = ID de pedido</small></h2>
     ${s.eventos.length?tabla(['Hora','Evento','Origen → destino','Versión','Estado','Resultado'],s.eventos.map(e=>`<tr><td>${hora(e.creado_en)}</td><td><b>${h.esc(e.tipo)}</b></td><td>${h.esc(e.origen)} → ${h.esc(e.destino)}</td><td>${e.version}</td><td>${h.esc(String(e.estado).replaceAll('_',' '))}</td><td>${h.esc(e.resultado)}</td></tr>`)):'<p class="alm-texto">Sin eventos todavía.</p>'}
@@ -107,7 +122,7 @@ export function vistaAlmacen(s,inv,h,n){
   return `${h.head('📦','Agente de Almacén','Recibir, ubicar, preparar y confirmar. El agente valida y escala; las decisiones son de personas.')}
   <section class="card alm-estado"><div><b>Pedido ${h.esc(s.pedido.id_pedido.slice(0,8).toUpperCase())}</b> ${h.esc(s.pedido.cliente?.razon_social||'')} ${h.badge(String(s.pedido.estado).replaceAll('_',' '),s.pedido.estado==='PREPARADO'?'success':'warn')}</div>
     <div class="alm-siguiente"><span>Siguiente paso</span><strong>${h.esc(s.siguiente_paso)}</strong></div></section>
-  ${alertas(s,h)}${ordenActiva(s,h,n)}${resumenProductos(s,h,n)}${produccionPendiente(s,h,n)}${faltantes(s,h,n)}${inventario(inv,h,n)}${cargas(s,h,n)}${bitacora(s,h)}`;
+  ${alertas(s,h)}${ordenActiva(s,h,n)}${resumenProductos(s,h,n)}${produccionPendiente(s,h,n)}${faltantes(s,h,n)}${inventario(inv,h,n)}${cargas(s,h,n)}${guiasRemision(s,h,n)}${bitacora(s,h)}`;
 }
 
 /** Decisión de Jefatura Comercial sobre un faltante (se muestra en su bandeja). */

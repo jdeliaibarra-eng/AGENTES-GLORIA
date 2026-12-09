@@ -111,6 +111,12 @@ const MENSAJES_TMS={
   responder_reprogramacion:r=>r.reprogramacion.estado==='APLICADA'?'El cliente aceptó: el viaje se vuelve a planificar.':'El cliente no aceptó: se mantiene la fecha.',
   registrar_incidente:r=>`Incidente registrado: llegada prevista ${r.eta_prevista}${r.fuera_de_ventana?' (fuera de la ventana)':''}. El jefe de transporte debe decidir.`,
   resolver_incidente:r=>`Incidente resuelto: nueva llegada prevista ${r.eta_nueva}${r.fuera_de_ventana?'. Fuera de la ventana: informar al cliente.':'.'}`,
+  registrar_entrega_fallida:()=>'Entrega fallida registrada: las cajas deben volver al almacén y Jefatura Comercial decide con el cliente.',
+  registrar_retorno:r=>`Retorno registrado: ${r.lotes.length} lote(s) nuevo(s) entran a inspección de Calidad.${r.pendiente?` Faltan ${r.pendiente} cajas por retornar.`:''}`,
+  dividir_viaje:r=>`Viaje dividido en ${r.viajes.length}: planifica cada parte con su vehículo.`,
+  reintentar_envio_erp:r=>r.recibido?'El ERP recibió la entrega: el pedido avanzó y no se duplicó nada.':`El ERP sigue sin confirmar (intento ${r.intentos}).`,
+  conciliar_manual:()=>'Conciliación manual registrada con su evidencia.',
+  simular_erp:r=>r.disponible?'Simulación: el ERP vuelve a estar disponible.':'Simulación: el ERP NO está disponible.',
   confirmar_entrega:r=>r.completa?'Entrega completa: constancia registrada.':'Entrega con diferencia: constancia registrada y alerta a Comercial.'
 };
 async function accionTransporte(el){
@@ -130,11 +136,19 @@ async function accionTransporte(el){
     registrar_incidente:{id_orden:v,tipo:$v(`[data-tms-tipo="${v}"]`),descripcion:$v(`[data-tms-desc="${v}"]`),demora_min:$v(`[data-tms-demora="${v}"]`)===''?NaN:Number($v(`[data-tms-demora="${v}"]`)),inoperable:$(`[data-tms-inop="${v}"]`)?.checked===true,hora:$v(`[data-tms-horainc="${v}"]`)},
     incidente_continuar:{id_incidente:el.dataset.inc,opcion:'CONTINUAR',comentario:$v(`[data-tms-comentinc="${el.dataset.inc}"]`)},
     incidente_reemplazar:{id_incidente:el.dataset.inc,opcion:'REEMPLAZAR_VEHICULO',id_vehiculo:$v(`[data-tms-reemp="${el.dataset.inc}"]`),comentario:$v(`[data-tms-comentinc="${el.dataset.inc}"]`)},
+    registrar_entrega_fallida:{id_orden:v,motivo:$v(`[data-tms-motivofalla="${v}"]`),observacion:$v(`[data-tms-obsfalla="${v}"]`),hora:$v(`[data-tms-horafalla="${v}"]`)},
+    registrar_retorno:{id_orden:v,condicion:$v(`[data-tms-cond="${v}"]`),observacion:$v(`[data-tms-obsret="${v}"]`),hora:$v(`[data-tms-horaret="${v}"]`),
+      lineas:$$('[data-tms-ret]').filter(i=>i.dataset.tmsRet===v).map(i=>({id_producto:i.dataset.prod,cajas:i.value===''?NaN:Number(i.value)}))},
+    dividir_viaje:{id_orden:v},
+    reintentar_envio_erp:{id_acuse:el.dataset.acuse},
+    conciliar_manual:{id_acuse:el.dataset.acuse,evidencia:$v(`[data-tms-evid="${el.dataset.acuse}"]`)},
+    erp_no_disponible:{disponible:false},
+    erp_disponible:{disponible:true},
     confirmar_entrega:{id_orden:v,receptor:$v(`[data-tms-receptor="${v}"]`),hora:$v(`[data-tms-horaent="${v}"]`),observacion:$v(`[data-tms-obs="${v}"]`),
       lineas:$$('[data-tms-rec]').filter(i=>i.dataset.tmsRec===v).map(i=>({id_producto:i.dataset.prod,cajas:i.value===''?NaN:Number(i.value)}))}
   };
   if(!Object.hasOwn(mapa,clave))return;
-  const accion={decidir_aprobar:'decidir_reprogramacion',decidir_rechazar:'decidir_reprogramacion',cliente_acepta:'responder_reprogramacion',cliente_rechaza:'responder_reprogramacion',incidente_continuar:'resolver_incidente',incidente_reemplazar:'resolver_incidente'}[clave]||clave;
+  const accion={decidir_aprobar:'decidir_reprogramacion',decidir_rechazar:'decidir_reprogramacion',cliente_acepta:'responder_reprogramacion',cliente_rechaza:'responder_reprogramacion',incidente_continuar:'resolver_incidente',incidente_reemplazar:'resolver_incidente',erp_no_disponible:'simular_erp',erp_disponible:'simular_erp'}[clave]||clave;
   const d=await api('/api/transporte',{method:'POST',body:{accion,id_pedido:p.id_pedido,...mapa[clave]}});
   app.transporte={seguimiento:d.seguimiento};app.transporteError=null;
   toast(MENSAJES_TMS[accion](d.resultado));
@@ -147,6 +161,8 @@ const MENSAJES_ALM={
   ubicar:r=>r.ya_procesado?'El lote ya estaba en esa ubicación.':`Lote ${r.id_lote} ubicado en ${r.id_ubicacion}.`,
   confirmar_preparacion:r=>r.faltante?'Preparación confirmada con faltante: se escaló a Jefatura Comercial.':`Preparación completa. Carga ${r.carga.numero} autorizada para Transporte.`,
   decidir_faltante:r=>r.faltante.estado==='APROBADO_JEFATURA'?'Opción aprobada; falta la aceptación del cliente.':'Propuesta rechazada: queda en gestión manual.',
+  emitir_guia:r=>r.ya_existia?'La guía ya estaba emitida.':`Guía de remisión ${r.guia.numero} emitida: Transporte ya puede despachar.`,
+  anular_guia:r=>`Guía ${r.guia.numero} anulada: hay que emitir una nueva antes de la salida.`,
   responder_faltante:r=>r.faltante.estado==='RESUELTO'?(r.carga?`El cliente aceptó. Carga ${r.carga.numero} autorizada.`:'El cliente aceptó la nueva fecha.'):'El cliente no aceptó: queda en gestión manual.'
 };
 async function accionAlmacen(el){
@@ -162,6 +178,8 @@ async function accionAlmacen(el){
     confirmar_preparacion:['confirmar_preparacion',{id_orden:el.dataset.orden,lineas:$$('[data-alm-prep]').map(i=>{const id=i.dataset.almPrep;return {id_producto:id,lotes:$$('[data-alm-tarea]').filter(t=>t.dataset.prod===id).map(t=>({id_lote:t.dataset.lote,id_ubicacion:t.dataset.ubic,cajas:t.value===''?NaN:Number(t.value)})),motivo:$v(`[data-alm-motivo="${id}"]`)||undefined,detalle:$v(`[data-alm-detalle="${id}"]`)||undefined};})}],
     decidir_aprobar:['decidir_faltante',{id_faltante:falt,decision:'APROBAR',opcion:$v(`[data-alm-opcion="${falt}"]`),nueva_fecha:$v(`[data-alm-fecha="${falt}"]`)||undefined,comentario:$v(`[data-alm-coment="${falt}"]`)}],
     decidir_rechazar:['decidir_faltante',{id_faltante:falt,decision:'RECHAZAR',comentario:$v(`[data-alm-coment="${falt}"]`)}],
+    emitir_guia:['emitir_guia',{id_orden:el.dataset.viaje}],
+    anular_guia:['anular_guia',{id_guia:el.dataset.guia,motivo:$v(`[data-alm-motivo-guia="${el.dataset.guia}"]`)}],
     cliente_acepta:['responder_faltante',{id_faltante:falt,aceptar:true}],
     cliente_rechaza:['responder_faltante',{id_faltante:falt,aceptar:false}]
   };

@@ -9,22 +9,26 @@ Pantalla: pestaña **Transporte** (personal de Gloria).
 |---|---|---|---|
 | 1. Recibir carga | Agente TMS | Toma la carga autorizada por el WMS y crea un viaje por requisito (seco / refrigerado) | `SOLICITAR_TRASLADO` WMS → TMS |
 | 2. Planificar | Agente propone, **Jefe de transporte** confirma | Vehículo compatible, disponible y con capacidad que mejor se ajusta; salida, llegada estimada y ventana | `PLANIFICAR_TRASLADO` TMS → ERP |
-| 3. Despachar | Conductor / almacén | Sale la carga: baja el stock físico y la reserva del lote a la vez; pedido `DESPACHADO` | `DESPACHO_CONFIRMADO` TMS → ERP |
+| 3. Despachar | Almacén emite la guía; Transporte confirma | Con guía vigente, sale la carga: baja el stock físico y la reserva del lote a la vez; pedido `DESPACHADO` | `DESPACHO_CONFIRMADO` TMS → ERP |
 | 4. Seguir | Conductor | Lecturas de temperatura (refrigerado) y llegada; alerta si llega fuera de ventana o la temperatura sale del rango | `LECTURA_TEMPERATURA`, `HITO_VIAJE` |
 | 5. Entregar | Conductor | Constancia: receptor, cajas recibidas por producto, observación; pedido `ENTREGADO` o `ENTREGADO_PARCIAL` | `ENTREGA_CONFIRMADA` TMS → ERP |
 
 Estados del pedido por hito: `PREPARADO_PARCIAL` → `PREPARADO` → `DESPACHADO_PARCIAL` → `DESPACHADO` → `ENTREGADO_PARCIAL` → `ENTREGADO`.
 `ENTREGADO_PARCIAL` también significa «hay saldo por entregar»: el pedido no se reduce, se conserva el resto.
 
-## Guía de remisión y trazabilidad
+## Guía de remisión (la emite el ALMACÉN) y trazabilidad
 
-Al **confirmar el despacho** se emite la guía de remisión (tabla `guias_remision`, una por viaje, número único `T001-00000001`). Es el documento que viaja con la carga:
-- Cadena de identificadores: ID de pedido → orden de preparación (`OPR-…`) → carga (`CAR-…`) → viaje (`VIA-…`) → guía.
-- Remitente, destinatario (razón social, RUC, dirección), punto de partida, vehículo y placa, conductor, fecha y hora de salida.
-- Detalle por lote: producto, lote, vencimiento, almacén, ubicación y cajas.
-- Estado: `EMITIDA` → `ENTREGADA` o `ENTREGADA_CON_DIFERENCIA`; la constancia de entrega guarda el número de la guía.
-- Evento `EMITIR_GUIA_REMISION` en la bitácora; la pantalla muestra la guía en cada viaje y una tabla de **Trazabilidad** de punta a punta.
-- Fuente: S11/Andina hablan de «salida y documento de transporte» (producto, lote, almacén, transportista; autorización de salida y trazabilidad) y S14 de relacionar entrega física y factura. **El nombre «guía de remisión», la serie T001 y los campos exactos son un complemento propio** (no vienen en las PPT). No se simula la emisión electrónica ante SUNAT. Finanzas usará esta correlación pedido–entrega–guía.
+La guía de remisión **remitente** se emite en el **almacén / despacho, antes de que salga la mercadería**; Transporte no la genera: la usa.
+1. Transporte planifica el viaje (vehículo y conductor) → el almacén ve «Falta la guía» en su pantalla.
+2. El operario del almacén pulsa **Emitir guía de remisión**: se controlan los lotes (liberado, vigente, cantidad conforme) y se registra la guía con productos, cantidades por lote, punto de partida y llegada, motivo del traslado (venta), vehículo y conductor. Evento `EMITIR_GUIA_REMISION` WMS → TMS.
+3. **Sin guía vigente, Transporte no puede confirmar el despacho.** Si la guía tiene un error, el almacén la **anula con motivo** (solo mientras el viaje está planificado); el número no se reutiliza y se emite otra. Con una guía vigente no se reprograma el viaje (primero se anula).
+4. Si hay transbordo por avería, la guía vigente toma el nuevo vehículo y conductor.
+
+Datos: tabla `guias_remision` (índice único parcial: una sola guía vigente por viaje; número correlativo `T001-00000001`), tipo `GRE_REMITENTE`, modalidad `TRANSPORTE_PRIVADO`, estado `EMITIDA` → `ENTREGADA` / `ENTREGADA_CON_DIFERENCIA` / `NO_ENTREGADA` / `RETORNADA`, o `ANULADA`. Cadena de trazabilidad: ID de pedido → orden de preparación (`OPR-…`) → carga (`CAR-…`) → viaje (`VIA-…`) → guía; la constancia de entrega guarda el número de la guía.
+
+- **GRE remitente vs. transportista (fuente externa, NO son las PPT):** según la norma SUNAT (gob.pe y guías de proveedores de facturación), el remitente emite la guía antes del traslado; la GRE transportista corresponde a un transportista tercero contratado. Gloria usa **flota propia (transporte privado, supuesto G6)**, por eso solo se modela la GRE remitente. Esto no está en las PPT.
+- De las PPT: S11/Andina («salida y documento de transporte», controles antes de despachar) y S14 (relacionar entrega física y factura). El nombre «guía de remisión», la serie T001 y los campos son complemento propio. No se simula la emisión electrónica ante SUNAT. Finanzas usará la correlación pedido–entrega–guía.
+- Si no se ha ejecutado `sql/07_transporte_tms.sql`, la pantalla del almacén sigue funcionando sin la sección de guías.
 
 ## Qué sale de la teoría (PPT)
 
@@ -70,11 +74,34 @@ En un viaje **en ruta**: «Reportar accidente, bloqueo o avería».
 - Supuestos propios (no están en las PPT): protocolo y opciones de decisión, demora máxima reportable de 480 min, el vehículo averiado no vuelve solo a «disponible» (mantenimiento fuera de alcance), el tiempo de transbordo se toma de la demora estimada.
 - No cubierto aquí: carga dañada o robada, que se trata en el rechazo / entrega fallida.
 
-## Qué falta (excepciones siguientes, una por una)
+## Excepción 3 · Rechazo total o entrega fallida, con retorno de cajas al almacén
 
-Temperatura sin señal / fuera de rango con decisión de Calidad, rechazo total o entrega fallida con retorno al almacén, sin vehículo (dividir viaje), confirmación de entrega no recibida por el ERP (conciliación).
-Hoy, ante esos casos, el agente **alerta** al responsable y no actúa por su cuenta; el rechazo total de la entrega se bloquea con un mensaje.
+En un viaje **en destino**: «Entrega fallida / rechazo total». 
+1. **Registro con evidencia** (conductor): motivo (cliente ausente, rechazo total, dirección incorrecta, etc.), quién rechazó y observación. Viaje `ENTREGA_FALLIDA`; pedido `ENTREGA_FALLIDA` si no hay otra carga en camino; guía `NO_ENTREGADA`. Alerta a Jefatura Comercial y al jefe de transporte (evento, evidencia, prioridad, plazo, responsable).
+2. **Retorno al almacén**: se registran las cajas que vuelven por lote y su condición. Cada retorno crea un **lote de retorno `RET-<lote>-<n>` en `EN_INSPECCION`**: no vuelve a stock vendible hasta que Calidad decide (liberar, bloquear o descartar) y el almacén lo ubica, con el flujo de recepción/calidad ya existente. Viaje `RETORNADO`; carga `CERRADA_CON_RETORNO`; guía `RETORNADA`.
+3. **Reenvío del saldo**: lo decide Jefatura Comercial (nuevo compromiso con el cliente); el agente no vuelve a reservar por su cuenta.
+- Indicador de cumplimiento: cuenta la entrega fallida como no cumplida frente al compromiso (S13: completa y a tiempo).
+- Eventos: `ENTREGA_FALLIDA`, `RETORNO_ALMACEN`. Un rechazo total ya no se registra como constancia de entrega: se dirige a este flujo.
+- Supuestos propios: lista de motivos y condiciones de retorno, lote de retorno en inspección, reenvío manual.
+
+## Excepción 4 · Sin vehículo con capacidad: dividir el viaje
+
+Si ningún vehículo compatible, libre y con capacidad puede llevar el viaje, la alerta `SIN_VEHICULO` incluye una **propuesta de división** (el agente propone; el jefe de transporte confirma).
+- El viaje original queda `DIVIDIDO` y se crean viajes hijos `<viaje>-A`, `-B`… (máximo 4) con `id_viaje_origen`; la suma de cajas se conserva y cada hijo conserva sus lotes y requisito de frío.
+- Cada viaje hijo se planifica, recibe su guía (almacén), se despacha y se entrega por separado; el pedido avanza por hitos.
+- Supuesto propio: máximo de partes y regla de reparto (S11 solo dice que el TMS considera la capacidad del vehículo). Si la división no alcanza (un solo vehículo posible y ocupado), queda la alerta.
+
+## Excepción 5 · Confirmación de entrega que el ERP no recibe
+
+Al confirmar la entrega, el TMS envía un **acuse al ERP** (`acuses_erp`). Si el ERP no responde (se puede simular «ERP no disponible»):
+- El acuse queda `NO_RECIBIDO`, con reintentos automáticos (máximo 3) y alerta `ENTREGA_NO_RECIBIDA_ERP`. **El estado del pedido no avanza a entregado mientras haya un acuse sin recibir**: no se factura sobre una entrega que el ERP no conoce.
+- Salidas: *reintentar envío* o **conciliar manualmente** (responsable + evidencia obligatoria, ≥ 10 caracteres), que deja el acuse `CONCILIADO_MANUAL` y sincroniza el pedido.
+- Fuente: S14 (entrega no recibida por el ERP → conciliación; correlación pedido–entrega–factura) y S11 (el TMS reporta la entrega al ERP). Supuestos propios: 3 reintentos y la simulación de caída del ERP.
+
+## Qué falta
+
+Temperatura sin señal / fuera de rango con decisión de Calidad (hoy el agente solo alerta); recuperación automática de un vehículo averiado; GRE transportista (flota de terceros); reenvío automático del saldo tras una entrega fallida.
 
 ## Pruebas
 
-`npm test` (incluye `tests/transporte.test.js`, 29 pruebas con repositorio en memoria) y verificación de punta a punta contra PostgreSQL real.
+`npm test` (incluye `tests/transporte.test.js`, 43 pruebas con repositorio en memoria) y verificación de punta a punta contra PostgreSQL real.
