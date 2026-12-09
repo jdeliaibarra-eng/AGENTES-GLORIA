@@ -35,3 +35,10 @@ body.modo-cliente .top-tabs{visibility:hidden}
 .alm-ubic{display:inline-block;min-width:56px;padding:4px 10px;border-radius:8px;background:#e8f0fe;color:#0b3d91;font-weight:700;font-size:1.05rem;text-align:center}
 [data-alm-tarea]{width:90px}
 [data-alm-recib]{width:90px}
+
+/* Finanzas operativas */
+.alm-resumen{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0 12px}
+.alm-resumen>div{background:var(--surface-2,#f4f6fa);border-radius:10px;padding:10px 12px}
+.alm-resumen small{display:block;color:var(--muted);font-size:11px}
+.alm-resumen b{font-size:18px}
+.alm-fila{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}

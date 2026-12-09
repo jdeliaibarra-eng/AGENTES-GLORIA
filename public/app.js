@@ -2,6 +2,7 @@ const $ = (sel,root=document) => root.querySelector(sel);
 const $$ = (sel,root=document) => [...root.querySelectorAll(sel)];
 import {sinPedidoAlmacen,vistaAlmacen,faltanteJefatura,faltanteCliente} from './almacen-ui.js?v=almacen';
 import {sinPedidoTransporte,vistaTransporte,ubicacionViaje} from './transporte-ui.js?v=gps2';
+import {vistaFinanzas,sinDatosFinanzas} from './finanzas-ui.js?v=fin1';
 const ESCENARIO=new URLSearchParams(location.search).get('escenario');
 
 const ES_CASO_PC3=ESCENARIO==='pc3';
@@ -21,7 +22,7 @@ const sesionActual=sessionStorage.getItem(DEMO_SESION_KEY)||nuevaSesionId();
 // Vista del CLIENTE (solo el chat y lo suyo) o del PERSONAL de Gloria (jefatura, finanzas). Es un simulador: no hay inicio de sesión.
 const ROL_KEY='gloria_rol_v1';
 const rolInicial=(()=>{try{const r=new URLSearchParams(location.search).get('vista')||sessionStorage.getItem(ROL_KEY);return r==='personal'?'personal':'cliente';}catch{return 'cliente';}})();
-const app={sesionId:sesionActual,view:rolInicial==='personal'?'clientes':'chat',rol:rolInicial,clienteId:'CLI-LA-001',cotizacionId:null,conversacionId:null,mensajes:[],datos:null,staff:{finanzas:[],jefatura:[]},ultimoMotor:null,ultimoProveedor:null,diagnosticoGroq:null,busy:false,almacen:null,almacenError:null};
+const app={finTab:'creditos',finFecha:'',fin:null,sesionId:sesionActual,view:rolInicial==='personal'?'clientes':'chat',rol:rolInicial,clienteId:'CLI-LA-001',cotizacionId:null,conversacionId:null,mensajes:[],datos:null,staff:{finanzas:[],jefatura:[]},ultimoMotor:null,ultimoProveedor:null,diagnosticoGroq:null,busy:false,almacen:null,almacenError:null};
 const esc=x=>String(x??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const money=x=>new Intl.NumberFormat('es-PE',{style:'currency',currency:'PEN'}).format(Number(x||0));
 const day=x=>!x?'—':new Date(String(x).slice(0,10)+'T12:00:00Z').toLocaleDateString('es-PE',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'});
@@ -241,6 +242,7 @@ async function elegirVista(view){
   if(!permitida(view))view=vistaInicial();
   app.view=view;render();
   if(['finanzas','jefatura'].includes(view))cargarStaff(view);
+  if(view==='finanzas'&&app.finTab!=='creditos'){await cargarFinanzas();render();}
   if(necesitaAlmacen()){await cargarAlmacen();render();}
   if(necesitaTransporte()){await cargarTransporte();render();}
 }
@@ -384,8 +386,58 @@ function stockView(){const l=app.datos.lotes||[];return `${head('◫','Stock y l
   <div class="table-wrap"><table class="data-table"><thead><tr><th>Lote</th><th>Producto</th><th>Almacén</th><th>Cajas físicas</th><th>Calidad</th><th>Vencimiento</th></tr></thead><tbody>${l.map(x=>`<tr><td>${esc(x.id_lote)}</td><td>${esc(x.producto)}</td><td>${esc(x.almacen)}</td><td>${x.cajas}</td><td>${badge(x.calidad,x.calidad==='LIBERADO'?'success':'warn')}</td><td>${day(x.fecha_vencimiento)}</td></tr>`).join('')}</tbody></table></div><div class="notice" style="margin-top:14px">Ejemplo central: UHT tiene 250 cajas liberadas y otras 40 en inspección que <strong>NO</strong> se cuentan en la disponibilidad comercial. Las reservas de pedidos confirmados también descuentan stock.</div>`;}
 function produccionView(){const l=app.datos.planes||[];return `${head('▥','Plan de producción (PP-PI)','El agente consulta esta tabla al detectar un faltante de stock.')}
   <div class="table-wrap"><table class="data-table"><thead><tr><th>Referencia PP-PI</th><th>Producto</th><th>Cajas</th><th>Producción</th><th>Disponible estimado</th><th>Estado</th></tr></thead><tbody>${l.map(x=>`<tr><td>${esc(x.referencia_pp_pi)}</td><td>${esc(x.producto)}</td><td>${x.cajas}</td><td>${day(x.fecha_produccion)}</td><td>${day(x.fecha_disponibilidad)}</td><td>${badge(x.estado,'warn')}</td></tr>`).join('')}</tbody></table></div><div class="notice warn" style="margin-top:14px">Una fecha de producción NO significa que el producto ya está liberado ni que se puede prometer una entrega. El agente ofrece alternativas tentativas y revalida al confirmar.</div>`;}
-function staffView(rol){const fin=rol==='finanzas',arr=app.staff[rol];return `${head(fin?'▤':'♙',fin?'Área de Finanzas':'Jefatura Comercial',fin?'Evaluación humana de líneas de crédito.':'Descuentos especiales mayores al 5 % y hasta 12 %, sujetos a margen mínimo.')}
-  <div class="notice">${fin?'Finanzas puede aprobar una línea, ofrecer un monto menor o rechazarla. El cliente debe aceptar antes de que se active el crédito.':'Jefatura puede aprobar el porcentaje, ofrecer uno menor o rechazarlo; el descuento nunca se aplica sin aceptación del cliente.'}</div>
+const necesitaFinanzas=()=>app.view==='finanzas'&&app.finTab!=='creditos';
+async function cargarFinanzas(){
+  try{app.fin=await api('/api/finanzas'+(app.finFecha?'?fecha='+encodeURIComponent(app.finFecha):''));app.finError=null;}
+  catch(err){app.fin=null;app.finError=err.message;}
+}
+const MENSAJES_FIN={
+  facturar:r=>`Factura ${r.factura.numero} emitida por ${money(r.factura.total)}; vence el ${day(r.factura.fecha_vencimiento)}.`,
+  autorizar_facturacion_parcial:()=>'Autorización de Jefatura registrada: ya se puede facturar lo entregado.',
+  registrar_abono:r=>`Abono ${r.movimiento.referencia} registrado en el extracto: pendiente de aplicar.`,
+  registrar_cargo:r=>`Cargo ${r.movimiento.referencia} registrado en el extracto.`,
+  aplicar_cobro:r=>`Cobro ${r.cobro.numero} aplicado a ${r.factura.numero}; saldo ${money(r.factura.saldo)}.`,
+  crear_oc:r=>`Orden de compra ${r.orden.numero} emitida.`,
+  registrar_recepcion:r=>`Recepción ${r.recepcion.numero} registrada.`,
+  registrar_factura_proveedor:r=>r.factura.estado==='APROBADA'?`Factura ${r.factura.numero} aprobada por el cotejo: entra en la propuesta de pagos.`:`Factura ${r.factura.numero} en revisión: no pasa el cotejo de tres vías y queda fuera de la propuesta de pagos.`,
+  recotejar:r=>r.factura.estado==='APROBADA'?'El cotejo ya coincide: la factura entra en la propuesta de pagos.':'Sigue habiendo diferencias: la factura continúa en revisión.',
+  solicitar_correccion:()=>'Factura rechazada: se pidió una factura corregida al proveedor.',
+  autorizar_pago:r=>`Pago ${r.pago.numero} autorizado por Tesorería; el cargo del banco queda conciliado.`,
+  caso_cxp:r=>`Caso guiado cargado: ${r.factura.numero} quedó ${r.factura.estado==='EN_REVISION'?'en revisión por diferencia de recepción':'aprobada'}.`
+};
+async function accionFinanzas(el){
+  const k=el.dataset.fin,$v=s=>$(s)?.value||'';
+  if(k==='refrescar'){app.finFecha=$v('[data-fin-fecha]')||'';await cargarFinanzas();return render();}
+  const num=s=>{const v=$v(s);return v===''?NaN:Number(v);};
+  const mapa={
+    facturar:{id_pedido:el.dataset.pedido},
+    autorizar_facturacion_parcial:{id_pedido:el.dataset.pedido,comentario:$v(`[data-fin-coment="${el.dataset.pedido}"]`)},
+    registrar_abono:{importe:num('[data-fin-ab-importe]'),contraparte:$v('[data-fin-ab-titular]'),ruc:$v('[data-fin-ab-ruc]')||undefined,glosa:$v('[data-fin-ab-glosa]')},
+    aplicar_cobro:{id_movimiento:el.dataset.mov,id_factura:el.dataset.fac},
+    crear_oc:{id_proveedor:$v('[data-fin-oc-prov]'),lineas:[{concepto:$v('[data-fin-oc-concepto]'),unidad:'caja',cantidad:num('[data-fin-oc-cant]'),precio_unitario:num('[data-fin-oc-precio]')}]},
+    registrar_recepcion:{id_oc:el.dataset.oc,lineas:$$('[data-fin-rc]').filter(i=>i.dataset.finRc===el.dataset.oc&&i.value!=='').map(i=>({concepto:i.dataset.concepto,cantidad:Number(i.value)}))},
+    registrar_factura_proveedor:{id_oc:el.dataset.oc,numero:$v(`[data-fin-fp-num="${el.dataset.oc}"]`),lineas:$$('[data-fin-fp]').filter(i=>i.dataset.finFp===el.dataset.oc).map(i=>({concepto:i.dataset.concepto,cantidad:i.value===''?NaN:Number(i.value),precio_unitario:Number(i.dataset.precio)}))},
+    recotejar:{id_factura:el.dataset.fac},
+    solicitar_correccion:{id_factura:el.dataset.fac,motivo:$v(`[data-fin-corr="${el.dataset.fac}"]`)},
+    autorizar_pago:{id_factura:el.dataset.fac},
+    caso_cxp:{}
+  };
+  if(!Object.hasOwn(mapa,k))return;
+  const d=await api('/api/finanzas',{method:'POST',body:{accion:k,fecha_corte:app.finFecha||undefined,...mapa[k]}});
+  app.fin={seguimiento:d.seguimiento};app.finError=null;
+  toast(MENSAJES_FIN[k](d.resultado));render();
+}
+function finanzasHtml(){
+  if(app.finError)return `<div class="notice error"><strong>No se pudo cargar Finanzas.</strong> ${esc(app.finError)}<br/><small>Si es la primera vez, comprueba que ejecutaste <code>sql/09_finanzas.sql</code> en Supabase.</small></div>`;
+  if(!app.fin?.seguimiento)return sinDatosFinanzas();
+  return vistaFinanzas(app.fin.seguimiento,hUI,{tab:app.finTab,fecha:app.finFecha});
+}
+function staffView(rol){const fin=rol==='finanzas',arr=app.staff[rol];
+  if(fin&&app.finTab!=='creditos')return `${head('▤','Área de Finanzas','Cuentas por cobrar, cuentas por pagar y conciliación.')}${finTabs()}${finanzasHtml()}`;
+  return staffViewCreditos(rol,arr);}
+const finTabs=()=>`<nav class="top-tabs" style="margin:10px 0 0">${[['creditos','Créditos'],['cxc','Por cobrar'],['cxp','Por pagar'],['banco','Banco'],['bitacora','Bitácora']].map(([k,t])=>`<button type="button" class="top-tab ${app.finTab===k?'selected':''}" data-fin-vista="${k}">${t}</button>`).join('')}</nav>`;
+function staffViewCreditos(rol,arr){const fin=rol==='finanzas';return `${head(fin?'▤':'♙',fin?'Área de Finanzas':'Jefatura Comercial',fin?'Evaluación humana de líneas de crédito.':'Descuentos especiales mayores al 5 % y hasta 12 %, sujetos a margen mínimo.')}
+  ${fin?finTabs():''}<div class="notice">${fin?'Finanzas puede aprobar una línea, ofrecer un monto menor o rechazarla. El cliente debe aceptar antes de que se active el crédito.':'Jefatura puede aprobar el porcentaje, ofrecer uno menor o rechazarlo; el descuento nunca se aplica sin aceptación del cliente.'}</div>
   <div class="toolbar" style="margin-top:13px">${button('Actualizar solicitudes',`data-actualizar-staff="${rol}"`,'secondary')}</div>
   <h2 class="section-title">Solicitudes recibidas</h2>
   ${!arr.length?'<div class="card empty">No hay solicitudes cargadas o pendientes. Pulsa «Actualizar solicitudes» para revisar.</div>':arr.map(s=>renderSolicitud(s,rol)).join('')}
@@ -441,7 +493,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el
     if(!confirm('¿Iniciar otra simulación limpia? Se conservarán los datos originales de Gloria.'))return;
     app.sesionId=nuevaSesionId();
     app.view='chat';app.clienteId='CLI-LA-001';app.cotizacionId=null;app.conversacionId=null;
-    app.mensajes=[];app.datos=null;app.staff={finanzas:[],jefatura:[]};app.ultimoMotor=null;app.ultimoProveedor=null;app.diagnosticoGroq=null;
+    app.mensajes=[];app.datos=null;app.staff={finanzas:[],jefatura:[]};app.fin=null;app.finTab='creditos';app.finFecha='';app.ultimoMotor=null;app.ultimoProveedor=null;app.diagnosticoGroq=null;
     return cargar();
   }
   if(el.dataset.close!==undefined)return cerrarModal();
@@ -449,6 +501,8 @@ document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el
   if(el.dataset.imprimir!==undefined)return window.print();
   if(el.dataset.alm!==undefined)return run(()=>accionAlmacen(el));
   if(el.dataset.tms!==undefined)return run(()=>accionTransporte(el));
+  if(el.dataset.fin!==undefined)return run(()=>accionFinanzas(el));
+  if(el.dataset.finVista!==undefined)return run(async()=>{app.finTab=el.dataset.finVista;if(app.finTab!=='creditos'&&!app.fin)await cargarFinanzas();else if(app.finTab!=='creditos')cargarFinanzas().then(render);render();});
   if(el.dataset.top!==undefined)return elegirVista(el.dataset.top);
   if(el.dataset.view!==undefined)return elegirVista(el.dataset.view);
   if(el.dataset.actualizarStaff!==undefined)return cargarStaff(el.dataset.actualizarStaff);

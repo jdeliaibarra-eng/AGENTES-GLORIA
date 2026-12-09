@@ -10,8 +10,8 @@ export const FLOTA=[
   {id_vehiculo:'VEH-03',placa:'FRI-201',tipo:'REFRIGERADO',capacidad_cajas:300,conductor:'Conductor C',estado:'DISPONIBLE'},
   {id_vehiculo:'VEH-04',placa:'FRI-202',tipo:'REFRIGERADO',capacidad_cajas:80,conductor:'Conductor D',estado:'DISPONIBLE'},
   {id_vehiculo:'VEH-05',placa:'ABC-105',tipo:'SECO',capacidad_cajas:600,conductor:'Conductor E',estado:'MANTENIMIENTO'}];
-export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],estado='REGISTRADO',flota:flotaInicial=FLOTA,ventana=null}={}){
-  const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[],reprogramaciones:[],incidentes_ruta:[],guias_remision:[],acuses_erp:[]};
+export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],estado='REGISTRADO',flota:flotaInicial=FLOTA,ventana=null,precios={},forma_pago='CREDITO',plazo_dias=30,total_pedido}={}){
+  const T={ordenes_preparacion:[],confirmaciones_preparacion:[],faltantes_preparacion:[],cargas_autorizadas:[],recepciones_wms:[],eventos_wms:[],ordenes_transporte:[],constancias_entrega:[],eventos_tms:[],reprogramaciones:[],incidentes_ruta:[],guias_remision:[],acuses_erp:[],facturas_cliente:[],movimientos_banco:[],cobros:[],proveedores:[{id_proveedor:'PR-01',razon_social:'Envases Andinos S.A.C. (sintético)',ruc:'20600000011',estado:'ACTIVO'},{id_proveedor:'PR-02',razon_social:'Acopio Lácteo del Sur S.A.C. (sintético)',ruc:'20600000029',estado:'ACTIVO'}],ordenes_compra:[],recepciones_compra:[],facturas_proveedor:[],pagos_proveedor:[],eventos_fin:[]};
   const sim={};
   const flota=clon(flotaInicial);
   const pedido={id_pedido:uid(),id_cliente:'CLI-1',estado,entregas:entregas||[],lineas:lineas||[],cliente:{razon_social:'La Alameda',direccion:'Av. Prueba 123',distrito:'Comas'},ventana};
@@ -36,7 +36,7 @@ export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],est
     async recepcionDeLote(id){return clon(T.recepciones_wms.find(r=>r.id_lote===id))||null;},
     async eventoPorClave(clave){return clon(T.eventos_wms.find(e=>e.clave===clave))||null;},
     async insertar(t,fila){
-      if(['eventos_wms','eventos_tms','ordenes_transporte','guias_remision','acuses_erp'].includes(t)&&fila.clave&&T[t].some(e=>e.clave===fila.clave))throw Object.assign(new Error('duplicado'),{code:'23505'});
+      if(['eventos_wms','eventos_tms','ordenes_transporte','guias_remision','acuses_erp','eventos_fin'].includes(t)&&fila.clave&&T[t].some(e=>e.clave===fila.clave))throw Object.assign(new Error('duplicado'),{code:'23505'});
       const f={id:uid(),creado_en:new Date(++seq*1000).toISOString(),...clon(fila)};T[t].push(f);return clon(f);
     },
     async actualizar(t,id,cambios){const f=T[t].find(x=>x.id===id);Object.assign(f,clon(cambios));return clon(f);},
@@ -73,7 +73,20 @@ export function crearRepo({entregas,lineas,lotes,ubicaciones,asignaciones=[],est
     async simulacion(c,d){return c in sim?sim[c]:d;},
     async setSimulacion(c,v){sim[c]=v;},
     async eventosTms(id){return clon(T.eventos_tms.filter(x=>x.id_pedido===id));},
-    async eventoTmsPorClave(c){return clon(T.eventos_tms.find(e=>e.clave===c))||null;}
+    async eventoTmsPorClave(c){return clon(T.eventos_tms.find(e=>e.clave===c))||null;},
+    // Finanzas (imita sql/09 y los métodos genéricos de repoPg)
+    async listar(t){return clon(T[t]);},
+    async uno(t,id,col='id'){return clon(T[t].find(x=>x[col]===id))||null;},
+    async siguienteNumero(t){return T[t].length+1;},
+    async eventoFinPorClave(c){return clon(T.eventos_fin.find(e=>e.clave===c))||null;},
+    async pedidosConEntrega(){return [...new Set(T.constancias_entrega.map(c=>c.id_pedido))];},
+    async facturacion(id){
+      if(id!==pedido.id_pedido)return null;
+      const ls=pedido.lineas.map(l=>({id_producto:l.id_producto,nombre:l.id_producto,cajas:l.cajas,precio_unitario:precios[l.id_producto]?.precio??100,descuento_pct:precios[l.id_producto]?.desc??0}));
+      const sub=Math.round(ls.reduce((t,l)=>t+Math.round(l.precio_unitario*(1-l.descuento_pct/100)*l.cajas*100)/100,0)*100)/100;
+      const igv=Math.round(sub*0.18*100)/100;
+      return {id_pedido:id,total:total_pedido??Math.round((sub+igv)*100)/100,forma_pago,lineas:ls,cliente:{id_cliente:'CLI-1',razon_social:'La Alameda',ruc:'20100000001'},plazo_dias};
+    }
   };
   return {repo,pedido};
 }
